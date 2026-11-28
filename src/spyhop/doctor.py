@@ -3,6 +3,7 @@
 Credential values are compared, never printed.
 """
 
+import json
 import os
 import stat
 from dataclasses import dataclass
@@ -30,7 +31,11 @@ from spyhop.infrastructure.disk import GIB, free_bytes
 from spyhop.infrastructure.github import GitHubClient
 from spyhop.infrastructure.jira.client import JiraClient
 from spyhop.infrastructure.orca.discovery import check_runtime, find_orca_executable
-from spyhop.infrastructure.process.command_runner import CommandRunner
+from spyhop.infrastructure.process.command_runner import (
+    CommandRunner,
+    CommandTimeoutError,
+    SubprocessRunner,
+)
 from spyhop.infrastructure.service.systemd import linger_enabled, unit_active
 
 
@@ -63,6 +68,7 @@ async def run_checks(config_file: Path) -> list[Check]:
     checks.append(_check_templates(settings))
     checks.append(_check_claude_links())
     checks.extend(_check_checkpoints(settings))
+    checks.extend(await _check_browser(settings))
 
     if settings.knowledge.write_script is not None:
         checks.append(
@@ -355,6 +361,87 @@ def _check_checkpoints(settings: Settings, agents_dir: Path | None = None) -> li
             checks.append(Check(Level.OK, f"pipeline {name}", f"{count} checkpoints are valid"))
 
     return checks
+
+
+async def _check_browser(
+    settings: Settings,
+    agents_dir: Path | None = None,
+    claude_settings: Path | None = None,
+    runner: CommandRunner | None = None,
+) -> list[Check]:
+    """A checkpoint that needs a browser uses the Playwright plugin of Claude
+    Code. The plugin must be on, and its server must start in a systemd user
+    unit, with the environment of the units of the checkpoints."""
+
+    planner = CheckpointPlanner(agents_dir or claude_agents_dir())
+    names = set()
+
+    for pipeline in settings.pipelines:
+        for phase in settings.pipeline(pipeline):
+            if isinstance(phase, ChecksPhase):
+                for name in phase.checkpoints:
+                    try:
+                        if planner.read(name).browser:
+                            names.add(name)
+                    except SpyhopError:
+                        pass  # _check_checkpoints shows it.
+
+    if not names:
+        return []
+
+    needed = f"browser checkpoints: {', '.join(sorted(names))}"
+    claude_settings = claude_settings or claude_dir() / "settings.json"
+
+    try:
+        plugins = json.loads(claude_settings.read_text()).get("enabledPlugins") or {}
+    except (OSError, ValueError, AttributeError):
+        plugins = {}
+
+    if not any(key.startswith("playwright@") and value for key, value in plugins.items()):
+        return [
+            Check(
+                Level.ERROR,
+                "browser",
+                f"{needed}; the playwright plugin is not on in {claude_settings}",
+            )
+        ]
+
+    # The command of the server in the .mcp.json of the plugin.
+
+    try:
+        result = await (runner or SubprocessRunner()).run(
+            [
+                "systemd-run",
+                "--user",
+                "--wait",
+                "--pipe",
+                "--quiet",
+                "--collect",
+                "--",
+                "npx",
+                "@playwright/mcp@latest",
+                "--version",
+            ],
+            180,
+        )
+    except (OSError, CommandTimeoutError) as error:
+        return [Check(Level.ERROR, "browser", f"{needed}; the server does not start: {error}")]
+
+    if result.exit_code != 0:
+        output = (result.stderr.strip() or result.stdout.strip()).splitlines()
+
+        return [
+            Check(
+                Level.ERROR,
+                "browser",
+                f"{needed}; the server of the playwright plugin does not start in a "
+                f"systemd user unit: {' '.join(output) or result.exit_code}; "
+                "give the units a PATH with Node 20 or later, "
+                "for example in ~/.config/environment.d/",
+            )
+        ]
+
+    return [Check(Level.OK, "browser", f"{needed}; playwright {result.stdout.strip()}")]
 
 
 async def _check_github(settings: Settings, runner: CommandRunner | None = None) -> list[Check]:

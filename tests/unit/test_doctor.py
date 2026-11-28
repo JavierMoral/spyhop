@@ -1,9 +1,11 @@
+import json
 from pathlib import Path
 from typing import Any
 
 from spyhop.config.settings import ProjectSettings
 from spyhop.doctor import (
     Level,
+    _check_browser,
     _check_checkpoints,
     _check_claude_links,
     _check_github,
@@ -170,3 +172,70 @@ async def test_with_the_watcher_off_doctor_does_not_run_gh(tmp_path: Path) -> No
 
     assert await _check_github(settings(tmp_path), runner) == []
     assert runner.commands == []
+
+
+class Units:
+    """A runner of systemd-run that answers with ``result``."""
+
+    def __init__(self, result: CommandResult) -> None:
+        self.commands: list[list[str]] = []
+        self._result = result
+
+    async def run(self, args: Any, time_limit: float, **_: Any) -> CommandResult:
+        self.commands.append(list(args))
+
+        return self._result
+
+
+def browser_settings(tmp_path: Path, plugins: dict[str, bool]) -> Path:
+    claude_settings = tmp_path / "settings.json"
+
+    claude_settings.write_text(json.dumps({"enabledPlugins": plugins}))
+    checkpoint(tmp_path / "agents", "regressions")
+    (tmp_path / "agents" / "checkpoint-reproduce.md").write_text(
+        "---\nname: checkpoint-reproduce\ntools: Bash, StructuredOutput, "
+        "mcp__plugin_playwright_playwright__browser_navigate\n---\n"
+    )
+
+    return claude_settings
+
+
+async def test_doctor_checks_the_browser_only_when_a_checkpoint_needs_it(tmp_path: Path) -> None:
+    claude_settings = browser_settings(tmp_path, {})
+    runner = Units(CommandResult(0, "Version 0.0.86", ""))
+    config = settings(tmp_path, pipelines={"bug": ["implement", {"checks": ["regressions"]}]})
+
+    assert await _check_browser(config, tmp_path / "agents", claude_settings, runner) == []
+    assert runner.commands == []
+
+
+async def test_a_browser_checkpoint_needs_the_playwright_plugin(tmp_path: Path) -> None:
+    claude_settings = browser_settings(tmp_path, {"playwright@anthropic-plugin-directory": False})
+    config = settings(tmp_path, pipelines={"bug": ["implement", {"checks": ["reproduce"]}]})
+
+    [check] = await _check_browser(
+        config, tmp_path / "agents", claude_settings, Units(CommandResult(0, "", ""))
+    )
+
+    assert check.level is Level.ERROR
+    assert "browser checkpoints: reproduce; the playwright plugin is not on" in check.detail
+
+
+async def test_the_server_of_the_browser_must_start_in_a_unit(tmp_path: Path) -> None:
+    claude_settings = browser_settings(tmp_path, {"playwright@anthropic-plugin-directory": True})
+    config = settings(tmp_path, pipelines={"bug": ["implement", {"checks": ["reproduce"]}]})
+    started = Units(CommandResult(0, "Version 0.0.86\n", ""))
+    old_node = Units(CommandResult(1, "", "You are running Node.js 18.19.1.\n"))
+
+    [ok] = await _check_browser(config, tmp_path / "agents", claude_settings, started)
+    [error] = await _check_browser(config, tmp_path / "agents", claude_settings, old_node)
+
+    assert (ok.level, ok.detail) == (
+        Level.OK,
+        "browser checkpoints: reproduce; playwright Version 0.0.86",
+    )
+    assert started.commands[0][:3] == ["systemd-run", "--user", "--wait"]
+    assert error.level is Level.ERROR
+    assert "does not start in a systemd user unit: You are running Node.js 18.19.1." in (
+        error.detail
+    )

@@ -384,6 +384,28 @@ and each report to `CLAUDE-CHECKPOINT-<name>.md`. `spyhop checkpoints plan`
 validates the checkpoints of a workflow, and `spyhop doctor` validates the
 checkpoints of each pipeline.
 
+The `reproduce` and `verify-fix` checkpoints use a browser for the steps that
+need the UI of the portal. The browser comes from the Playwright plugin of
+Claude Code, and the tools of the plugin
+(`mcp__plugin_playwright_playwright__browser_*`) in `tools:` ask for it. For
+these checkpoints only, Spyhop starts the browser without a display and with
+a profile in memory. The browser writes its screenshots to
+`<result>.browser/`, next to the result of the checkpoint, and not to the
+worktree. The checkpoint opens only the bundle of its worktree. When the
+browser is not available, the checkpoint gives a `FAIL`.
+
+When a pipeline has a checkpoint that needs a browser, `spyhop doctor` checks
+that the plugin is on and that its server starts in a systemd user unit. The
+server needs Node.js 20 or later in the `PATH` of the units. If the `PATH` of
+your login shell has it, for example with nvm, give that `PATH` to the
+user manager of systemd now, and keep it for the next start:
+
+```sh
+systemctl --user import-environment PATH
+mkdir -p ~/.config/environment.d
+echo "PATH=$PATH" > ~/.config/environment.d/path.conf
+```
+
 ### Earlier findings
 
 The `knowledge` section connects Spyhop to a knowledge base of your own:
