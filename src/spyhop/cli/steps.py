@@ -7,11 +7,12 @@ from typing import Annotated, Literal
 
 import typer
 
-from spyhop.application.checkpoint_planner import AGENT_PREFIX
+from spyhop.application.checkpoint_planner import AGENT_PREFIX, CheckpointPlanner
 from spyhop.application.checkpoint_reports import RESULT_SCHEMA
 from spyhop.application.checkpoint_runner import checkpoint_prompt
 from spyhop.application.work_results import WORK_SCHEMA
 from spyhop.cli.common import _wake, steps_app
+from spyhop.config.paths import claude_agents_dir
 from spyhop.infrastructure.claude_cli import run_agent
 
 
@@ -74,7 +75,9 @@ def steps_exec(
 
                 typer.echo(f"Checkpoint {name} on {head_sha[:12]} in {root}")
 
-                exit_code, result = _run_checkpoint(name, base, head_sha, root)
+                exit_code, result = _run_checkpoint(
+                    name, base, head_sha, root, browser_dir=output.with_suffix(".browser")
+                )
             else:
                 assert session is not None and prompt_file is not None
 
@@ -103,11 +106,24 @@ def steps_exec(
 
 
 def _run_checkpoint(
-    name: str, base: str, head_sha: str, root: Path, transcript: Path | None = None
+    name: str,
+    base: str,
+    head_sha: str,
+    root: Path,
+    transcript: Path | None = None,
+    *,
+    browser_dir: Path,
 ) -> tuple[int, dict[str, object] | None]:
     """Runs the subagent and shows its steps. Returns the exit code of claude
     and its result event. With ``transcript``, writes each event of the
-    stream to that file."""
+    stream to that file.
+
+    A checkpoint that needs a browser gets the browser of the Playwright
+    plugin without a display and with a profile in memory. The browser
+    writes its screenshots and other files to ``browser_dir``, not to the
+    worktree."""
+
+    browser = CheckpointPlanner(claude_agents_dir()).read(name).browser
 
     return run_agent(
         f"{AGENT_PREFIX}{name}",
@@ -115,6 +131,13 @@ def _run_checkpoint(
         RESULT_SCHEMA,
         root,
         transcript,
+        env={
+            "PLAYWRIGHT_MCP_HEADLESS": "true",
+            "PLAYWRIGHT_MCP_ISOLATED": "true",
+            "PLAYWRIGHT_MCP_OUTPUT_DIR": str(browser_dir),
+        }
+        if browser
+        else None,
     )
 
 

@@ -461,7 +461,7 @@ def test_eval_runs_each_case_and_writes_the_summary(
     calls = []
 
     def run_checkpoint(
-        name: str, base: str, head_sha: str, root: Path, transcript: Path
+        name: str, base: str, head_sha: str, root: Path, transcript: Path, browser_dir: Path
     ) -> tuple[int, dict[str, object]]:
         calls.append(
             (
@@ -544,7 +544,7 @@ def test_eval_fails_a_run_that_changes_the_repository(
     evals: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def run_checkpoint(
-        name: str, base: str, head_sha: str, root: Path, transcript: Path
+        name: str, base: str, head_sha: str, root: Path, transcript: Path, browser_dir: Path
     ) -> tuple[int, dict[str, object]]:
         (root / "changed.txt").write_text("")
 

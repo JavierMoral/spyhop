@@ -152,7 +152,14 @@ def eval_checkpoint(
                             transcript,
                         )
                         if review
-                        else _run_checkpoint(checkpoint, base, head, root, transcript)
+                        else _run_checkpoint(
+                            checkpoint,
+                            base,
+                            head,
+                            root,
+                            transcript,
+                            browser_dir=transcript.with_suffix(".browser"),
+                        )
                     )
                     payload = {"exit_code": exit_code, "output": result}
 

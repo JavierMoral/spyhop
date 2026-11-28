@@ -177,3 +177,17 @@ def test_a_checkpoint_with_tools_must_allow_the_structured_output(agents_dir: Pa
     )
 
     assert CheckpointPlanner(agents_dir).plan(["tools"]) == [Stage("exclusive", ("tools",))]
+
+
+def test_a_checkpoint_with_a_tool_of_the_playwright_plugin_needs_a_browser(
+    agents_dir: Path,
+) -> None:
+    (agents_dir / "checkpoint-ui.md").write_text(
+        "---\nname: checkpoint-ui\ntools: Bash, StructuredOutput, "
+        "mcp__plugin_playwright_playwright__browser_navigate\n---\n"
+    )
+
+    planner = CheckpointPlanner(agents_dir)
+
+    assert planner.read("ui").browser
+    assert not planner.read("security").browser

@@ -4,7 +4,9 @@ A checkpoint is a Claude Code subagent in ``checkpoint-<name>.md``. Its
 frontmatter gives ``mode`` (``read`` or ``exclusive``), ``after``, the
 checkpoints that run before it, and ``inputs``, what its verdict depends on
 (see checkpoint_verdicts). ``after`` only sets the order: a checkpoint that is
-not selected does not run, but the order through it stays.
+not selected does not run, but the order through it stays. A checkpoint whose
+``tools`` include a tool of the Playwright plugin of Claude Code needs a
+browser.
 
 A stage holds the ``read`` checkpoints that can run in parallel, or one
 ``exclusive`` checkpoint, which runs alone in the worktree.
@@ -23,6 +25,10 @@ from spyhop.domain.exceptions import ConfigurationError
 
 AGENT_PREFIX = "checkpoint-"
 
+# The prefix of the tools of the Playwright plugin of Claude Code.
+
+BROWSER_TOOL_PREFIX = "mcp__plugin_playwright_playwright__"
+
 _MODES = ("read", "exclusive")
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -35,6 +41,7 @@ class Checkpoint:
     mode: Mode
     after: tuple[str, ...]
     inputs: tuple[str, ...] = ("head",)
+    browser: bool = False
 
 
 @dataclass(frozen=True)
@@ -153,6 +160,8 @@ class CheckpointPlanner:
             cast(Mode, mode),
             tuple(after),
             tuple(value for value in INPUTS if value in inputs),
+            isinstance(tool_names, list)
+            and any(str(tool).startswith(BROWSER_TOOL_PREFIX) for tool in tool_names),
         )
 
     def _select(

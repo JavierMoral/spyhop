@@ -526,6 +526,10 @@ def test_exec_runs_the_subagent_and_writes_its_result_once(
 ) -> None:
     calls = fake_claude(tmp_path / "bin", monkeypatch)
     output = tmp_path / "results" / "run" / "row.json"
+
+    checkpoint(tmp_path / "claude" / "agents", "security", mode="read")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+
     arguments = [
         "steps",
         "exec",
@@ -553,6 +557,54 @@ def test_exec_runs_the_subagent_and_writes_its_result_once(
 
     assert "already has a result" in again.output
     assert calls.read_text().count("--dangerously-skip-permissions") == 1
+
+
+def test_exec_gives_a_headless_browser_only_to_a_checkpoint_that_needs_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    agents = tmp_path / "claude" / "agents"
+    environments: dict[str, object] = {}
+
+    checkpoint(agents, "security", mode="read")
+    (agents / "checkpoint-reproduce.md").write_text(
+        "---\nname: checkpoint-reproduce\ntools: Bash, StructuredOutput, "
+        "mcp__plugin_playwright_playwright__browser_navigate\n---\n"
+    )
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+
+    def run_agent(agent: str, *arguments: object, env: object = None) -> tuple[int, None]:
+        environments[agent] = env
+
+        return 0, None
+
+    monkeypatch.setattr("spyhop.cli.steps.run_agent", run_agent)
+
+    for name in ("security", "reproduce"):
+        CliRunner().invoke(
+            app,
+            [
+                "steps",
+                "exec",
+                name,
+                "--base",
+                "b" * 40,
+                "--head",
+                "h" * 40,
+                "--root",
+                str(tmp_path),
+                "--output",
+                str(tmp_path / "results" / f"{name}.json"),
+            ],
+        )
+
+    assert environments == {
+        "checkpoint-security": None,
+        "checkpoint-reproduce": {
+            "PLAYWRIGHT_MCP_HEADLESS": "true",
+            "PLAYWRIGHT_MCP_ISOLATED": "true",
+            "PLAYWRIGHT_MCP_OUTPUT_DIR": str(tmp_path / "results" / "reproduce.browser"),
+        },
+    }
 
 
 def work_arguments(tmp_path: Path, *options: str) -> list[str]:
@@ -640,7 +692,7 @@ def test_the_old_exec_name_writes_a_result_when_it_stops_on_an_error(
 ) -> None:
     output = tmp_path / "results" / "run" / "row.json"
 
-    def broken(*arguments: object) -> None:
+    def broken(*arguments: object, **options: object) -> None:
         raise KeyError("message")
 
     monkeypatch.setattr("spyhop.cli.steps._run_checkpoint", broken)

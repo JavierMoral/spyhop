@@ -2,7 +2,7 @@
 name: checkpoint-verify-fix
 description: "Checkpoint of the Spyhop pipelines. Do not use it for other tasks. Runs the steps to reproduce of the JIRA ticket against the portal bundle of the worktree, at the head of the branch, and makes sure that the expected result occurs."
 model: sonnet
-tools: Bash, Read, Glob, Grep, StructuredOutput
+tools: Bash, Read, Glob, Grep, StructuredOutput, mcp__plugin_playwright_playwright__browser_navigate, mcp__plugin_playwright_playwright__browser_navigate_back, mcp__plugin_playwright_playwright__browser_snapshot, mcp__plugin_playwright_playwright__browser_click, mcp__plugin_playwright_playwright__browser_type, mcp__plugin_playwright_playwright__browser_fill_form, mcp__plugin_playwright_playwright__browser_select_option, mcp__plugin_playwright_playwright__browser_press_key, mcp__plugin_playwright_playwright__browser_hover, mcp__plugin_playwright_playwright__browser_drag, mcp__plugin_playwright_playwright__browser_handle_dialog, mcp__plugin_playwright_playwright__browser_file_upload, mcp__plugin_playwright_playwright__browser_wait_for, mcp__plugin_playwright_playwright__browser_resize, mcp__plugin_playwright_playwright__browser_tabs, mcp__plugin_playwright_playwright__browser_console_messages, mcp__plugin_playwright_playwright__browser_take_screenshot, mcp__plugin_playwright_playwright__browser_close
 mode: exclusive
 after: [regressions]
 inputs: [ticket, head]
@@ -77,13 +77,29 @@ comments.
    data that the reproduce checkpoint left in the bundle if it is there.
    Otherwise, create it with the headless APIs, JSON web services, or the
    script console of the bundle. Record each object that you create.
-5. Run each step. Use `curl` for HTTP steps. For a step that needs a browser,
-   use the Orca browser if `CLAUDE-TASK.md` or the repository allows it. If no
-   tool can do a step, stop and give a FAIL with a medium finding for that
-   step.
+5. Run each step. Use `curl` for HTTP steps. For a step that needs the UI of
+   the portal, use the browser tools (`mcp__plugin_playwright_playwright__browser_*`):
+   - Open only `http://localhost:<port>`, where `<port>` is the port of the
+     bundle of this worktree. Never open the Tomcat of another checkout, also
+     when it runs on `localhost`.
+   - Log in with a user of the start state. Do not put the password in the
+     result.
+   - When the step gives a screen size, for example a tablet, set it with
+     `browser_resize`.
+   - After each UI step, take a screenshot with `browser_take_screenshot`.
+     Do not give a file name: Spyhop keeps the screenshot outside the
+     worktree. Add the file that the tool gives to the entry of the step in
+     `commands`.
+   - If the browser tools are not available, or the browser does not start,
+     stop and give a FAIL with a high finding that says "the browser is not
+     available" and gives the error. Do not skip the step.
+
+   If no tool can do a step, stop and give a FAIL with a medium finding for
+   that step.
 6. Compare the result with the expected result and the actual result of the
    ticket.
-7. Delete the temporary directory under `/tmp`. Leave the data and the
+7. If you opened the browser, close it with `browser_close`. Delete the
+   temporary directory under `/tmp`. Leave the data and the
    deployed modules in the bundle. List the data in `commands`.
 
 ## Verdict
