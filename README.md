@@ -360,6 +360,10 @@ that the plan does not include, and temporary code. A change that answers a
 finding of another checkpoint, or that `CLAUDE-RESULT.md` declares, is not a
 failure. The `silent-failures` checkpoint finds the errors that the new code
 hides: empty catch blocks, fallbacks that hide a failure, and lost causes.
+The `mutation` checkpoint makes sure that the new tests fail without the
+production changes. It also compares each test with the ticket: a test must
+assert the value that shows the failure, with an input that is not easier
+than the input of the ticket.
 
 An agent must not make the checks less strict. The `spyhop guard` hook
 refuses each change of a file that configures the checks: `checkstyle*.xml`,
@@ -397,7 +401,7 @@ model: sonnet
 tools: Bash, Read, Glob, Grep, StructuredOutput
 mode: exclusive          # read: only reads the code, and runs in parallel
 after: [regressions]     # checkpoints that run before this one
-inputs: [head]           # ticket, base, code, head: a change makes the verdict stale
+inputs: [ticket, head]   # ticket, base, code, head: a change makes the verdict stale
 ---
 ```
 
