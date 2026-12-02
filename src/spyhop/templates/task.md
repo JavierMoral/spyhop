@@ -106,7 +106,8 @@ CLAUDE-CHECKPOINTS.md. No edites esos ficheros.
 - Tests ejecutados y resultados.
 - Riesgos o limitaciones detectados.
 - Visto pero no tocado: los problemas que has encontrado fuera del alcance del
-  ticket y que no has cambiado, con fichero y línea.
+  ticket y que no has cambiado, con fichero y línea, también los hallazgos
+  pre-existing de los checkpoints.
 - Trabajo pendiente, si lo hubiera.
 {% if workflow.plan_review %}
 ## Phases

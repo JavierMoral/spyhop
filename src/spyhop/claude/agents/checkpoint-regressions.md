@@ -122,8 +122,9 @@ the code without them.
 ## Verdict
 
 - `PASS`: all the tests that you ran pass, or each failed test fails at
-  `BASE` too, and you have no high or medium finding.
-- `FAIL`: you have a high or medium finding.
+  `BASE` too, and you have no high or medium finding that is not
+  pre-existing.
+- `FAIL`: you have a high or medium finding that is not pre-existing.
 
 A test that you did not run is not a pass. Do not give a PASS without the
 commands that prove it.
@@ -143,6 +144,7 @@ Give your result as one JSON object of this form:
     {
       "severity": "high",
       "proof": 4,
+      "pre_existing": false,
       "file": "<path>",
       "line": 123,
       "summary": "<one sentence: what breaks>",
@@ -163,6 +165,17 @@ Give each finding a `proof` from 1 to 5:
 A high finding needs proof 3 or more. A medium finding needs proof 2 or more.
 Spyhop lowers the severity of a finding that has less proof, and a FAIL
 without a high or medium finding after that becomes a PASS.
+
+Give each finding `pre_existing`:
+
+- `true`: the defect is already in the code at `BASE`, the commits do not
+  change it or make it worse, and the ticket does not ask to fix it. Show the
+  code at `BASE` in `evidence`, for example with `git show BASE:<path>`.
+- `false`: the commits add the defect or make it worse, or the ticket asks to
+  fix it.
+
+A pre-existing finding does not make the checkpoint fail. The agent of the
+work does not fix it, and lists it in `CLAUDE-RESULT.md`.
 
 Use `high` for a broken caller or a failed test, `medium` for a probable
 regression, and `low` for a risk that you could not verify or a test that

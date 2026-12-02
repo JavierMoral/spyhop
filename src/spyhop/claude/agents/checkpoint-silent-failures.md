@@ -76,8 +76,8 @@ These are not findings:
 
 ## Verdict
 
-- `PASS`: you have no high or medium finding.
-- `FAIL`: you have a high or medium finding.
+- `PASS`: you have no high or medium finding that is not pre-existing.
+- `FAIL`: you have a high or medium finding that is not pre-existing.
 
 Give the list of step 2 in `commands`, with your decision for each place. A
 PASS without this list is not valid.
@@ -97,6 +97,7 @@ Give your result as one JSON object of this form:
     {
       "severity": "medium",
       "proof": 4,
+      "pre_existing": false,
       "file": "<path>",
       "line": 88,
       "summary": "<one sentence: the error that the code hides and the result that the caller gets>",
@@ -117,6 +118,17 @@ Give each finding a `proof` from 1 to 5:
 A high finding needs proof 3 or more. A medium finding needs proof 2 or more.
 Spyhop lowers the severity of a finding that has less proof, and a FAIL
 without a high or medium finding after that becomes a PASS.
+
+Give each finding `pre_existing`:
+
+- `true`: the defect is already in the code at `BASE`, the commits do not
+  change it or make it worse, and the ticket does not ask to fix it. Show the
+  code at `BASE` in `evidence`, for example with `git show BASE:<path>`.
+- `false`: the commits add the defect or make it worse, or the ticket asks to
+  fix it.
+
+A pre-existing finding does not make the checkpoint fail. The agent of the
+work does not fix it, and lists it in `CLAUDE-RESULT.md`.
 
 Use `high` for a hidden error that loses data or stores a wrong value. Use
 `medium` for a hidden error that shows a wrong result to the user, or that

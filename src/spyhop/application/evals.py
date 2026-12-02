@@ -36,7 +36,7 @@ from typing import Any, Literal
 
 import yaml
 
-from spyhop.application.checkpoint_reports import structured_data, validate
+from spyhop.application.checkpoint_reports import blocks, structured_data, validate
 from spyhop.domain.exceptions import ConfigurationError
 
 _SHELL_KEYWORDS = {
@@ -266,11 +266,7 @@ def grade(case: EvalCase, payload: dict[str, Any] | None, head_sha: str) -> Grad
     findings = (result.data or {}).get("findings") or []
 
     if case.places:
-        serious = [
-            finding
-            for finding in findings
-            if isinstance(finding, dict) and finding.get("severity") in ("high", "medium")
-        ]
+        serious = [finding for finding in findings if blocks(finding)]
         missed = [
             f"{place.file}:{place.start}"
             for place in case.places
@@ -282,11 +278,7 @@ def grade(case: EvalCase, payload: dict[str, Any] | None, head_sha: str) -> Grad
 
         return Grade(True, "FAIL at each expected place")
 
-    files = [
-        str(finding.get("file") or "")
-        for finding in findings
-        if isinstance(finding, dict) and finding.get("severity") in ("high", "medium")
-    ]
+    files = [str(finding.get("file") or "") for finding in findings if blocks(finding)]
 
     if any(file.endswith(expected) for file in files for expected in case.files):
         return Grade(True, "FAIL in an expected file")

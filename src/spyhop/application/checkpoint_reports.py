@@ -29,6 +29,10 @@ _MIN_PROOF = {"high": 3, "medium": 2}
 OUTCOMES = ("reproduced", "not_reproduced", "fixed", "not_fixed", "blocked")
 _PASS_OUTCOMES = ("reproduced", "fixed")
 
+# A finding with ``pre_existing: true`` describes a defect that is already in
+# BASE and that the ticket does not ask to fix. It does not make the
+# checkpoint fail, and the fix round does not change it.
+
 # The JSON object that each checkpoint gives, as `claude --json-schema` takes it.
 RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -53,6 +57,7 @@ RESULT_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "severity": {"enum": list(_SEVERITIES)},
                     "proof": {"type": "integer", "minimum": 1, "maximum": 5},
+                    "pre_existing": {"type": "boolean"},
                     "file": {"type": ["string", "null"]},
                     "line": {"type": ["integer", "null"]},
                     "summary": {"type": "string"},
@@ -138,11 +143,8 @@ def _contract_problem(data: dict[str, Any], expected_head: str) -> str | None:
     if data["verdict"] == "PASS" and not data["commands"]:
         return "a PASS needs commands as evidence"
 
-    if data["verdict"] == "PASS" and any(
-        isinstance(finding, dict) and finding.get("severity") in ("high", "medium")
-        for finding in data["findings"]
-    ):
-        return "a PASS cannot have a high or medium finding"
+    if data["verdict"] == "PASS" and any(blocks(finding) for finding in data["findings"]):
+        return "a PASS cannot have a high or medium finding that the branch introduces"
 
     return None
 
@@ -152,8 +154,8 @@ def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
     severity needs goes down to the severity that its proof supports, and
     keeps the severity of the agent in ``reported_severity``. A finding
     without proof keeps its severity. A FAIL without an outcome whose high
-    and medium findings all go down becomes a PASS, with the verdict of the
-    agent in ``reported_verdict``."""
+    and medium findings all go down or are pre-existing becomes a PASS, with
+    the verdict of the agent in ``reported_verdict``."""
 
     findings = data.get("findings")
 
@@ -179,19 +181,34 @@ def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
 
     data = {**data, "findings": weighed}
 
+    pre_existing = any(
+        isinstance(finding, dict)
+        and finding.get("severity") in _MIN_PROOF
+        and finding.get("pre_existing") is True
+        for finding in weighed
+    )
+
     if (
-        lowered
+        (lowered or pre_existing)
         and data.get("verdict") == "FAIL"
         and data.get("outcome") is None
         and data.get("commands")
-        and not any(
-            isinstance(finding, dict) and finding.get("severity") in _MIN_PROOF
-            for finding in weighed
-        )
+        and not any(blocks(finding) for finding in weighed)
     ):
         data = {**data, "verdict": "PASS", "reported_verdict": "FAIL"}
 
     return data
+
+
+def blocks(finding: Any) -> bool:
+    """Whether a finding makes a checkpoint fail: a high or medium finding
+    that is not pre-existing."""
+
+    return (
+        isinstance(finding, dict)
+        and finding.get("severity") in _MIN_PROOF
+        and finding.get("pre_existing") is not True
+    )
 
 
 def _supported_severity(finding: dict[str, Any]) -> Any:
@@ -254,8 +271,8 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
 
     if data.get("reported_verdict"):
         lines.append(
-            f"- The agent gave {data['reported_verdict']}, but no high or medium finding "
-            "has the proof that its severity needs."
+            f"- The agent gave {data['reported_verdict']}, but each high or medium finding "
+            "is pre-existing or does not have the proof that its severity needs."
         )
 
     lines += [
@@ -283,6 +300,9 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
 
         if finding.get("reported_severity"):
             proof += f", given as {finding['reported_severity']}"
+
+        if finding.get("pre_existing") is True:
+            proof += ", pre-existing" if proof else "pre-existing"
 
         lines.append(
             f"{number}. **{finding.get('severity', '')}**"

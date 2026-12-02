@@ -96,3 +96,39 @@ def test_an_outcome_against_its_verdict_breaks_the_contract() -> None:
     result = validate(payload("FAIL", [], outcome="reproduced"), HEAD)
 
     assert result.validation == "outcome reproduced does not go with verdict FAIL"
+
+
+def test_a_fail_with_only_pre_existing_findings_becomes_a_pass() -> None:
+    finding = {"severity": "high", "proof": 4, "summary": "a", "pre_existing": True}
+
+    result = validate(payload("FAIL", [finding]), HEAD)
+
+    assert result.verdict == "PASS"
+    assert result.validation is None
+    assert (result.data or {})["reported_verdict"] == "FAIL"
+
+
+def test_a_fail_keeps_its_verdict_while_one_finding_is_new() -> None:
+    findings = [
+        {"severity": "high", "proof": 4, "summary": "a", "pre_existing": True},
+        {"severity": "medium", "proof": 2, "summary": "b", "pre_existing": False},
+    ]
+
+    assert validate(payload("FAIL", findings), HEAD).verdict == "FAIL"
+
+
+def test_a_pass_can_have_a_pre_existing_finding() -> None:
+    finding = {"severity": "high", "proof": 4, "summary": "a", "pre_existing": True}
+
+    result = validate(payload("PASS", [finding]), HEAD)
+
+    assert result.verdict == "PASS"
+    assert result.validation is None
+
+
+def test_a_pass_cannot_have_a_new_high_finding() -> None:
+    finding = {"severity": "high", "proof": 4, "summary": "a"}
+
+    assert validate(payload("PASS", [finding]), HEAD).validation == (
+        "a PASS cannot have a high or medium finding that the branch introduces"
+    )

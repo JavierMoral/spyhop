@@ -49,6 +49,7 @@ from spyhop.application.checkpoint_reports import (
     REPORT_FILE,
     CheckpointResult,
     append_report,
+    blocks,
     read_output,
     validate,
     write_verdicts,
@@ -504,7 +505,7 @@ def _failures(rows: Sequence[StepRun]) -> set[tuple[str, str | None, str | None]
         findings = [
             (row.name, finding.get("file"), finding.get("severity"))
             for finding in data.get("findings") or []
-            if isinstance(finding, dict) and finding.get("severity") in ("high", "medium")
+            if blocks(finding)
         ]
 
         failures.update(findings or [(row.name, None, row.detail)])

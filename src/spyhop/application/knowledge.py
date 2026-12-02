@@ -2,7 +2,7 @@
 can find them with knowledge.recall_command.
 
 A finding counts as fixed when its checkpoint failed in the run and passed
-at the end. Each finding with a high or medium severity goes to
+at the end. Each high or medium finding that is not pre-existing goes to
 knowledge.write_script: the finding as JSON on stdin, and the source,
 ``spyhop-<run id>``, as the argument. A failure only goes to the log.
 """
@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from spyhop.application.checkpoint_reports import read_output, validate
+from spyhop.application.checkpoint_reports import blocks, read_output, validate
 from spyhop.domain.models import AutomationRun, StepRun
 from spyhop.infrastructure.persistence.repositories import StepRunRepository
 from spyhop.infrastructure.process.command_runner import (
@@ -24,8 +24,6 @@ from spyhop.infrastructure.process.command_runner import (
 )
 
 _log = logging.getLogger(__name__)
-
-SEVERITIES = ("high", "medium")
 
 
 class KnowledgeWriter:
@@ -93,13 +91,7 @@ def _findings(row: StepRun) -> list[dict[str, Any]]:
     data = validate(payload, row.head).data if payload else None
     findings = data.get("findings") if isinstance(data, dict) else None
 
-    return [
-        finding
-        for finding in findings or []
-        if isinstance(finding, dict)
-        and finding.get("severity") in SEVERITIES
-        and finding.get("summary")
-    ]
+    return [finding for finding in findings or [] if blocks(finding) and finding.get("summary")]
 
 
 def _entry(run: AutomationRun, row: StepRun, finding: dict[str, Any]) -> dict[str, Any]:
