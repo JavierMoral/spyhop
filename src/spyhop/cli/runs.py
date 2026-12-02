@@ -3,10 +3,12 @@
 import asyncio
 import csv
 import dataclasses
+import fcntl
 import json
 import logging
 import os
 import statistics
+import subprocess
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -18,6 +20,7 @@ from spyhop.application.evals import EVAL_TICKETS_ENV_VAR
 from spyhop.application.executions import history as agent_history
 from spyhop.application.executions import profile_history, total_tokens
 from spyhop.application.janitor import Cleanup, WorktreeRemover
+from spyhop.application.plan_chat import chat_lock
 from spyhop.application.pull_request_watcher import status_lines
 from spyhop.application.stats import run_stats
 from spyhop.application.step_runner import log_file
@@ -41,6 +44,7 @@ from spyhop.config.paths import (
 )
 from spyhop.daemon import run_daemon
 from spyhop.domain.clock import utc_now
+from spyhop.domain.enums import WaitingReason
 from spyhop.domain.exceptions import SpyhopError
 from spyhop.domain.models import AgentExecution
 from spyhop.infrastructure.agent_state import AGENT_STATES, pane_key, write_state
@@ -472,6 +476,93 @@ def replan(
     on its next cycle, and the plan waits for the review again."""
 
     _finish(lambda: _run_commands(config, dry_run).replan(issue_key, changes))
+
+
+@app.command("plan-chat")
+def plan_chat(
+    issue_key: Annotated[str, typer.Argument(help="Ticket whose plan session opens")],
+    config: ConfigOption = None,
+    dry_run: Annotated[
+        bool | None, typer.Option("--dry-run/--no-dry-run", help="Which database to use")
+    ] = None,
+) -> None:
+    """Talk with the plan session in an interactive Claude.
+
+    For a plan that waits for its review. Claude resumes the session that
+    wrote CLAUDE-PLAN.md, in the worktree. While Claude runs, the daemon
+    does not follow the run. After you exit, the plan waits for the review
+    again: use approve or replan."""
+
+    connection = connect(_existing_database(config, dry_run))
+    runs = RunRepository(connection)
+    steps = StepRunRepository(connection)
+    active = runs.list(issue_key=issue_key.upper())
+
+    if not active or active[0].waiting_reason is not WaitingReason.PLAN_REVIEW:
+        typer.echo(f"{issue_key.upper()} has no plan that waits for a review.", err=True)
+
+        raise typer.Exit(1)
+
+    [automation_run, *_] = active
+    worktree = (
+        WorktreeRepository(connection).get(automation_run.worktree_id)
+        if automation_run.worktree_id
+        else None
+    )
+    session = steps.last_session(automation_run.id, "plan")
+
+    if worktree is None or not worktree.path.exists() or session is None:
+        typer.echo(
+            f"{automation_run.issue_key}: the plan session or its worktree is gone.", err=True
+        )
+
+        raise typer.Exit(1)
+
+    lock_file = chat_lock(state_dir() / "checkpoints", automation_run.id)
+
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+
+    with lock_file.open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            typer.echo(f"{automation_run.issue_key}: a plan chat already runs.", err=True)
+
+            raise typer.Exit(1) from None
+
+        # With the lock, the daemon starts no turn. Read the run again: a
+        # turn that started before the lock must end first.
+
+        current = runs.get(automation_run.id)
+        last = steps.last_work(automation_run.id)
+
+        if (
+            current is None
+            or current.waiting_reason is not WaitingReason.PLAN_REVIEW
+            or current.plan_changes is not None
+            or runs.pending_messages(automation_run.id)
+            or last is None
+            or last.status != "DONE"
+        ):
+            typer.echo(
+                f"{automation_run.issue_key}: a turn of the plan session runs or waits to start. "
+                "Try again after it.",
+                err=True,
+            )
+
+            raise typer.Exit(1)
+
+        typer.echo(f"{automation_run.issue_key}: plan session {session} in {worktree.path}")
+
+        try:
+            subprocess.run(["claude", "--resume", session], cwd=worktree.path, check=False)
+        except OSError as error:
+            typer.echo(f"Cannot run claude: {error}", err=True)
+
+            raise typer.Exit(1) from None
+
+    _wake()
+    typer.echo(f"{automation_run.issue_key}: the plan waits for its review. Use approve or replan.")
 
 
 @app.command()

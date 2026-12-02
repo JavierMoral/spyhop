@@ -12,9 +12,10 @@ from typer.testing import CliRunner
 
 from spyhop.application.checkpoint_runner import checkpoint_prompt
 from spyhop.application.executions import period_of
+from spyhop.application.plan_chat import chat_lock, chat_runs
 from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.cli import app
-from spyhop.config.paths import database_file
+from spyhop.config.paths import database_file, state_dir
 from spyhop.config.settings import load_settings
 from spyhop.domain.enums import WaitingReason
 from spyhop.domain.models import AgentExecution, IssueEntry, OrcaWorktree
@@ -944,3 +945,45 @@ def test_the_checkpoint_prompt_gives_the_note_of_its_checkpoint(tmp_path: Path) 
     assert "verify it with your own commands" in prompt
     assert prompt.endswith("FooTest fails at BASE too.")
     assert "CLAUDE-NOTE" not in checkpoint_prompt("security", "b", "h", tmp_path)
+
+
+def test_plan_chat_resumes_the_plan_session_in_the_worktree(
+    config_file: Path, run_worktree: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    connection = connect(database_file(dry_run=False))
+    runs = RunRepository(connection)
+    steps = StepRunRepository(connection)
+    [automation_run] = runs.list(issue_key="LPD-1")
+    calls: list[tuple[list[str], Path]] = []
+
+    def claude(command: list[str], cwd: Path, check: bool) -> None:
+        # The daemon sees the chat while Claude runs.
+
+        assert chat_runs(chat_lock(state_dir() / "checkpoints", automation_run.id))
+
+        calls.append((command, cwd))
+
+    monkeypatch.setattr("spyhop.cli.runs.subprocess.run", claude)
+
+    result = CliRunner().invoke(app, ["plan-chat", "LPD-1", "--config", str(config_file)])
+
+    assert result.exit_code == 1
+    assert "LPD-1 has no plan that waits for a review." in result.output
+
+    plan_turn = steps.create_work(automation_run.id, 0, "plan", "launch", "s-1", "h", tmp_path)
+    runs.mark_waiting(automation_run.id, WaitingReason.PLAN_REVIEW, "review the plan")
+
+    result = CliRunner().invoke(app, ["plan-chat", "lpd-1", "--config", str(config_file)])
+
+    assert result.exit_code == 1
+    assert "a turn of the plan session runs or waits to start" in result.output
+    assert calls == []
+
+    steps.finish_work(plan_turn.id, "done", None)
+
+    result = CliRunner().invoke(app, ["plan-chat", "lpd-1", "--config", str(config_file)])
+
+    assert result.exit_code == 0, result.output
+    assert calls == [(["claude", "--resume", "s-1"], run_worktree)]
+    assert "the plan waits for its review" in result.output
+    assert not chat_runs(chat_lock(state_dir() / "checkpoints", automation_run.id))

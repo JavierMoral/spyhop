@@ -389,6 +389,9 @@ class PhaseRunner:
     def has_messages(self, run: AutomationRun) -> bool:
         return bool(self._runs.pending_messages(run.id))
 
+    def in_plan_chat(self, run: AutomationRun) -> bool:
+        return self._work.in_plan_chat(run.id)
+
     def turn_after_checks(self, run: AutomationRun) -> bool:
         """Whether a turn for the failed round of the current checks phase
         runs or has to be acted on (see WorkRunner)."""

@@ -18,6 +18,7 @@ from typing import Literal
 
 from spyhop.application.checkpoint_reports import read_output
 from spyhop.application.context_builder import PLAN_FILE, RESULT_FILE
+from spyhop.application.plan_chat import chat_lock, chat_runs
 from spyhop.application.step_runner import StepRunner
 from spyhop.application.work_results import validate_work
 from spyhop.config.settings import AgentSettings
@@ -103,6 +104,12 @@ class WorkRunner:
         run ``run_id``."""
 
         return self._rows.last_session(run_id, name)
+
+    def in_plan_chat(self, run_id: str) -> bool:
+        """Whether a person talks with the plan session of the run in
+        `spyhop plan-chat`."""
+
+        return chat_runs(chat_lock(self._results_dir, run_id))
 
     def turn_after_checks(self, run: AutomationRun) -> bool:
         """Whether the last turn of the current checks phase came after the

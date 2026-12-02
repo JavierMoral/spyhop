@@ -8,6 +8,9 @@ A checks phase runs without an agent through CheckRunner. When it fails,
 the run waits for a person, or, with on_fail: fix, a fix turn of the
 implementation session fixes the findings and a new round starts.
 
+While a person talks with the plan session in `spyhop plan-chat`, the
+supervisor does not follow the run.
+
 The rows of the turns and of the checkpoints keep the state, so the first
 cycle after a start of Spyhop continues each run where it was.
 
@@ -91,6 +94,13 @@ class AgentSupervisor:
                 _log.warning("%s: will check again next cycle: %s", run.issue_key, error)
 
     async def _supervise(self, run: AutomationRun) -> None:
+        if self._phases.in_plan_chat(run):
+            # A person talks with the plan session: no turn resumes it now.
+
+            _log.debug("%s: skipped while a plan chat runs", run.issue_key)
+
+            return
+
         worktree = self._worktrees.get(run.worktree_id) if run.worktree_id else None
 
         if worktree is None:

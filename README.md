@@ -443,6 +443,7 @@ knowledge:
 | `spyhop status [KEY]` | Show the active runs and their agents. `--all` also shows the finished runs. `--timeline` shows the history of each run. |
 | `spyhop approve KEY` | Approve the plan of a run in `plan_review`. |
 | `spyhop replan KEY TEXT` | Change a plan in review when its agent is closed. |
+| `spyhop plan-chat KEY` | Talk with the plan session of a plan in review, in an interactive Claude in the worktree. The daemon does not follow the run until you exit. |
 | `spyhop tell KEY TEXT` | Send a message to the current agent of the run. After a completed run, start a new run where a new implementation agent makes the change. |
 | `spyhop ticket KEY` | Show a JIRA ticket with all its fields and comments. |
 | `spyhop fail KEY` | Stop the active run. The agent and the worktree stay. |

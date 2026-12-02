@@ -1,12 +1,14 @@
 """Headless runs: the implementation agent and the code review run as
 `claude -p` turns in units, one work row for each turn."""
 
+import fcntl
 import json
 import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from spyhop.application.plan_chat import chat_lock
 from spyhop.application.run_commands import RunCommands
 from spyhop.application.work_runner import prompt_file
 from spyhop.domain.enums import RunStatus, WaitingReason
@@ -551,3 +553,29 @@ async def test_the_session_gets_the_progress_of_a_long_turn(tmp_path: Path) -> N
     assert "el agente dice: «Test 1 en verde.»" in one
     assert "en marcha desde hace 32 min: ninguna llamada nueva" in two
     assert harness.run(run.id).status is RunStatus.RUNNING
+
+
+async def test_the_daemon_does_not_follow_a_run_while_its_plan_chat_runs(
+    tmp_path: Path,
+) -> None:
+    harness, run, worktree = await implementing(tmp_path, "plan", "plan_review", "implement")
+    [plan] = turns(harness)
+
+    planned(plan, worktree)
+    await harness.supervisor.supervise()
+    commands(harness).replan("LPD-1", "Add a test for the tablet viewport")
+
+    lock_file = chat_lock(harness.results_dir, run.id)
+
+    with lock_file.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        await harness.supervisor.supervise()
+
+        assert len(turns(harness)) == 1
+
+    await harness.supervisor.supervise()
+
+    [_, replan] = turns(harness)
+
+    assert (replan.turn, replan.session_id) == ("replan", plan.session_id)
