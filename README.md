@@ -304,7 +304,8 @@ pipelines:
     - plan_review
     - implement
     - code_review: /code-review-loop --rounds 2
-    - checks: [format, regressions, verify-fix, mutation, variants, security]
+    - checks: [format, regressions, verify-fix, mutation, variants, security,
+               silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
       rounds: 3
 
@@ -335,6 +336,16 @@ them again yourself, use `spyhop checkpoints rerun KEY`. To continue after a
 failed check that waits for you, use `spyhop checkpoints accept KEY`: the run
 goes on to the next phase.
 
+The `existing-fix` checkpoint, before the plan, finds a commit or a pull
+request that already fixes the ticket. It searches the commits of the base
+branch and of the other branches with `git log --grep`, and the pull
+requests with `gh search prs`, for the key of the ticket and the keys of its
+duplicates and clones. A commit in the base branch, a merged pull request,
+or an open pull request from another branch is a `FAIL`. Then the supervisor
+session asks you whether you close the ticket or continue. The `reproduce`
+checkpoint comes after it, so a ticket with a fix does not start the bundle.
+Without `gh`, the checkpoint searches only the commits.
+
 The `ownership` checkpoint, after `plan_review`, estimates where the fix goes
 and makes sure that `.github/CODEOWNERS` gives those components to your team
 (`application.team`, for example `@liferay-page-management`). Unless it is
@@ -342,6 +353,13 @@ very sure that your team owns the fix, it fails, and the supervisor session
 asks you if you continue with the fix or give the ticket to the other team. Add `--failed` to run
 only the failed and stale checkpoints: the round keeps each PASS whose inputs
 did not change.
+
+The `plan-alignment` checkpoint compares the commits with `CLAUDE-PLAN.md`. It
+finds the steps of the plan that the commits do not implement, the changes
+that the plan does not include, and temporary code. A change that answers a
+finding of another checkpoint, or that `CLAUDE-RESULT.md` declares, is not a
+failure. The `silent-failures` checkpoint finds the errors that the new code
+hides: empty catch blocks, fallbacks that hide a failure, and lost causes.
 
 Spyhop owns its checkpoints, skills, and the scripts of its subagents, in
 [`src/spyhop/claude/agents/`](src/spyhop/claude/agents/),

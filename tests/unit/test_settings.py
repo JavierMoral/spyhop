@@ -21,18 +21,31 @@ def test_example_configuration_is_valid(tmp_path: Path) -> None:
     assert loaded.repositories["main"].path == Path.home() / "git" / "your-repository"
     assert loaded.service.env_source == "env_file"
     assert loaded.pipeline("bug") == (
-        ChecksPhase(("ticket-info", "repro-steps", "reproduce"), "human"),
+        ChecksPhase(("existing-fix", "ticket-info", "repro-steps", "reproduce"), "human"),
         "plan",
         "plan_review",
         ChecksPhase(("ownership",), "human"),
         "implement",
         ChecksPhase(
-            ("format", "regressions", "verify-fix", "mutation", "variants", "security"), "fix", 3
+            (
+                "format",
+                "regressions",
+                "verify-fix",
+                "mutation",
+                "variants",
+                "security",
+                "silent-failures",
+                "plan-alignment",
+            ),
+            "fix",
+            3,
         ),
     )
     assert loaded.pipeline("technical_task") == (
         "implement",
-        ChecksPhase(("format", "regressions", "security"), "fix", 3),
+        ChecksPhase(
+            ("format", "regressions", "security", "silent-failures", "plan-alignment"), "fix", 3
+        ),
     )
 
 

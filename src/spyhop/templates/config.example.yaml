@@ -60,7 +60,7 @@ projects:
 pipelines:                        # checkpoints are subagents in
   bug:                            # ~/.claude/agents/checkpoint-<name>.md;
                                   # `spyhop claude install` links them there
-    - checks: [ticket-info, repro-steps, reproduce]
+    - checks: [existing-fix, ticket-info, repro-steps, reproduce]
       on_fail: human              # the run waits for you
     - plan
     - plan_review
@@ -68,12 +68,13 @@ pipelines:                        # checkpoints are subagents in
       on_fail: human
     - implement
     # - code_review: /code-review-loop --rounds 2  # reviews the commits
-    - checks: [format, regressions, verify-fix, mutation, variants, security]
+    - checks: [format, regressions, verify-fix, mutation, variants, security,
+               silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
       rounds: 3
   technical_task:
     - implement
-    - checks: [format, regressions, security]
+    - checks: [format, regressions, security, silent-failures, plan-alignment]
       on_fail: fix
       rounds: 3
 
