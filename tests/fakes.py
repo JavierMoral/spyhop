@@ -448,6 +448,7 @@ class Harness:
             units=self.units,
             repositories=self.config.repositories,
             cleanup_script=self.cleanup_script,
+            archive_dir=tmp_path / "archive",
         )
         self.janitor = WorktreeJanitor(
             remover=self.remover,

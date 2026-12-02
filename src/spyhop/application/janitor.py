@@ -13,6 +13,7 @@ REMOVING (Orca unavailable, Spyhop stopped mid-way) is resumed next cycle.
 
 import asyncio
 import logging
+import shutil
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from enum import StrEnum
 from pathlib import Path
@@ -27,6 +28,7 @@ from spyhop.domain.exceptions import (
     OrcaCommandError,
     OrcaError,
     OrcaUnavailableError,
+    SpyhopError,
     UnitError,
 )
 from spyhop.domain.models import Worktree
@@ -49,6 +51,10 @@ TICKET_CLOSED = "ticket_closed"
 # JQL `key in (…)` stays well under JIRA's query length limits.
 
 _KEYS_PER_QUERY = 100
+
+
+class ArchiveError(SpyhopError):
+    """The CLAUDE-*.md files of a worktree were not copied to the archive."""
 
 
 class Cleanup(StrEnum):
@@ -130,7 +136,7 @@ class WorktreeJanitor:
             try:
                 if await self._remover.clean_up(worktree, TICKET_CLOSED) is Cleanup.REMOVED:
                     removed.append(worktree)
-            except (OrcaError, WorktreeScriptError) as error:
+            except (ArchiveError, OrcaError, WorktreeScriptError) as error:
                 _log.warning("%s: removal will resume next cycle: %s", worktree.issue_key, error)
 
         return removed
@@ -180,6 +186,7 @@ class WorktreeRemover:
         units: UnitGateway,
         repositories: Mapping[str, RepositorySettings] | None = None,
         cleanup_script: Callable[[Path, Worktree, float], Awaitable[None]] = run_cleanup_script,
+        archive_dir: Path | None = None,
     ) -> None:
         self._runs = runs
         self._worktrees = worktrees
@@ -191,17 +198,19 @@ class WorktreeRemover:
             repository.path: repository for repository in (repositories or {}).values()
         }
         self._cleanup_script = cleanup_script
+        self._archive_dir = archive_dir
 
     async def ensure_ready(self) -> None:
         await ensure_ready(self._worktree_host, self._terminal_host)
 
     async def clean_up(self, worktree: Worktree, reason: str) -> Cleanup:
         """Cancels the ticket's active run, stops its agents and its
-        checkpoints, removes the worktree and then runs the repository's cleanup script. Raises
+        checkpoints, copies the CLAUDE-*.md files to the archive, removes the
+        worktree and then runs the repository's cleanup script. Raises
         OrcaUnavailableError or OrcaUncertainError when the outcome is
-        unknown, and WorktreeScriptError when the cleanup script fails; the
-        worktree then stays REMOVING, and the next attempt finds it gone from
-        Orca and runs the script again."""
+        unknown, ArchiveError when the copy fails, and WorktreeScriptError
+        when the cleanup script fails; the worktree then stays REMOVING, and
+        the next attempt does the remaining steps again."""
 
         self._worktrees.mark_removing(worktree.id)
 
@@ -223,6 +232,8 @@ class WorktreeRemover:
             await self._terminal_host.close_terminals(worktree.orca_worktree_id)
         except OrcaCommandError as error:
             _log.warning("%s: terminals not closed: %s", worktree.issue_key, error)
+
+        await asyncio.to_thread(self._archive, worktree)
 
         try:
             result = await self._worktree_host.remove_worktree(worktree.orca_worktree_id)
@@ -254,6 +265,23 @@ class WorktreeRemover:
         )
 
         return Cleanup.REMOVED
+
+    def _archive(self, worktree: Worktree) -> None:
+        if self._archive_dir is None:
+            return
+
+        target = self._archive_dir / worktree.issue_key / worktree.id
+
+        try:
+            for file in worktree.path.glob("CLAUDE-*.md"):
+                target.mkdir(parents=True, exist_ok=True)
+
+                shutil.copy2(file, target)
+        except OSError as error:
+            raise ArchiveError(f"CLAUDE-*.md files not copied to {target}: {error}") from error
+
+        if target.exists():
+            _log.info("%s: CLAUDE-*.md files copied to %s", worktree.issue_key, target)
 
     async def _run_cleanup_script(self, worktree: Worktree) -> None:
         repository = self._repositories.get(worktree.repository_path)

@@ -39,6 +39,7 @@ from spyhop.cli.common import (
     app,
 )
 from spyhop.config.paths import (
+    archive_dir,
     database_file,
     state_dir,
 )
@@ -414,6 +415,7 @@ def cleanup(
             board=orca,
             units=SystemdUnits(),
             repositories=settings.repositories,
+            archive_dir=archive_dir(),
         )
 
         async def remove() -> Cleanup:

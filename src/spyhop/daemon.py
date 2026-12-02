@@ -27,6 +27,7 @@ from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.application.worktree_provisioner import WorktreeProvisioner
 from spyhop.config.credentials import credentials_from_environment
 from spyhop.config.paths import (
+    archive_dir,
     claude_agents_dir,
     claude_dir,
     database_file,
@@ -314,6 +315,7 @@ def _agents(
             board=orca,
             units=SystemdUnits(),
             repositories=settings.repositories,
+            archive_dir=archive_dir(),
         ),
         runs=runs,
         worktrees=worktrees,

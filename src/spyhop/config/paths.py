@@ -5,7 +5,12 @@ import shutil
 import sys
 from pathlib import Path
 
-from platformdirs import user_config_path, user_data_path, user_state_path
+from platformdirs import (
+    user_config_path,
+    user_data_path,
+    user_documents_path,
+    user_state_path,
+)
 
 APP_NAME = "spyhop"
 
@@ -18,6 +23,14 @@ def config_dir() -> Path:
 
 def state_dir() -> Path:
     return user_state_path(APP_NAME)
+
+
+def archive_dir() -> Path:
+    """The copies of the CLAUDE-*.md files of the removed worktrees, one
+    directory for each ticket and worktree, in the documents directory of the
+    user so that the user can find them."""
+
+    return user_documents_path() / APP_NAME / "worktrees"
 
 
 def evals_dir() -> Path:

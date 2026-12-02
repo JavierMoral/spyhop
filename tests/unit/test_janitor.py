@@ -138,6 +138,47 @@ async def test_uncommitted_changes_block_the_removal(harness: Harness) -> None:
     assert harness.git_threads and threading.main_thread() not in harness.git_threads
 
 
+async def test_removal_keeps_a_copy_of_the_claude_files(harness: Harness, tmp_path: Path) -> None:
+    _, worktree = await launched(harness)
+
+    worktree.path.mkdir(parents=True, exist_ok=True)
+    (worktree.path / "CLAUDE-PLAN.md").write_text("plan")
+    (worktree.path / "CLAUDE-CHECKPOINT-security.md").write_text("report")
+    (worktree.path / "README.md").write_text("readme")
+    harness.tickets.closed.add("LPD-1")
+
+    assert len(await harness.janitor.sweep()) == 1
+
+    archive = tmp_path / "archive" / "LPD-1" / worktree.id
+
+    assert sorted(file.name for file in archive.iterdir()) == [
+        "CLAUDE-CHECKPOINT-security.md",
+        "CLAUDE-PLAN.md",
+        "CLAUDE-TASK.md",
+    ]
+    assert (archive / "CLAUDE-PLAN.md").read_text() == "plan"
+
+
+async def test_failed_copy_of_the_claude_files_postpones_the_removal(
+    harness: Harness, tmp_path: Path
+) -> None:
+    _, worktree = await launched(harness)
+
+    worktree.path.mkdir(parents=True, exist_ok=True)
+    (worktree.path / "CLAUDE-PLAN.md").write_text("plan")
+    (tmp_path / "archive").write_text("not a directory")
+    harness.tickets.closed.add("LPD-1")
+
+    assert await harness.janitor.sweep() == []
+    assert harness.orca.removed == []
+    assert worktree_status(harness, worktree) is WorktreeStatus.REMOVING
+
+    (tmp_path / "archive").unlink()
+
+    assert len(await harness.janitor.sweep()) == 1
+    assert (tmp_path / "archive" / "LPD-1" / worktree.id / "CLAUDE-PLAN.md").exists()
+
+
 async def test_removal_left_halfway_is_resumed(harness: Harness) -> None:
     _, worktree = await launched(harness)
 
