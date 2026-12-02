@@ -2,16 +2,16 @@
 
 allowed-tools: [Agent, Bash, Edit, Glob, Grep, Read, Skill, Write]
 argument-hint: "[optional target] [--rounds N] [--effort LEVEL] [--min-severity LEVEL] [--allow-dirty] [--fresh]"
-description: Run /code-review, the custom-pr-reviewer and custom-pr-reviewer-naming agents, and the pr-reviewer rules over the branch in a loop, applying what is genuinely actionable each round, until a round comes back with nothing left worth doing. Use when the user invokes /code-review-loop, or asks to review and fix until the reviewers are quiet, to iterate the reviewers to convergence, or to clean a branch up before /pr-check.
+description: Run /code-review, the custom-pr-reviewer, custom-pr-reviewer-naming, and custom-pr-reviewer-patterns agents, and the pr-reviewer rules over the branch in a loop, applying what is genuinely actionable each round, until a round comes back with nothing left worth doing. Use when the user invokes /code-review-loop, or asks to review and fix until the reviewers are quiet, to iterate the reviewers to convergence, or to clean a branch up before /pr-check.
 name: code-review-loop
 
 ---
 
 # Code Review Loop
 
-Run the three reviewers over the branch, apply what is genuinely actionable, and run them again — until a round comes back with nothing left worth doing.
+Run the reviewers over the branch, apply what is genuinely actionable, and run them again — until a round comes back with nothing left worth doing.
 
-The reviewers are stateless. Every round re-reads the whole diff and re-raises whatever the last round deliberately declined, so a loop that only counts findings never terminates: the same three opinions come back forever. **Convergence comes from the ledger, not from the reviewers.** A verdict, once reasoned, is recorded against the finding and never re-litigated — and a round whose every finding is already settled is a converged round, however many findings it returned.
+The reviewers are stateless. Every round re-reads the whole diff and re-raises whatever the last round deliberately declined, so a loop that only counts findings never terminates: the same opinions come back forever. **Convergence comes from the ledger, not from the reviewers.** A verdict, once reasoned, is recorded against the finding and never re-litigated — and a round whose every finding is already settled is a converged round, however many findings it returned.
 
 The run is autonomous end to end. Triage is the skill's to make, under the bar written below, and the user sees every decision once at the end, in the **Final Report**, rather than a question per round.
 
@@ -23,13 +23,13 @@ Activate on `/code-review-loop`, or when the user asks to review and fix until t
 
 `${ARGUMENTS}` holds an optional target and the flags.
 
-The target is a path, a directory, a ticket key, or the literal `staged`, and is passed to `/code-review`, `custom-pr-reviewer`, and `custom-pr-reviewer-naming` verbatim. With none given, they default to the current branch against the integration ref, which is the intended scope.
+The target is a path, a directory, a ticket key, or the literal `staged`, and is passed to `/code-review`, `custom-pr-reviewer`, `custom-pr-reviewer-naming`, and `custom-pr-reviewer-patterns` verbatim. With none given, they default to the current branch against the integration ref, which is the intended scope.
 
 The pr-reviewer takes only a commit range or `--staged`. For the target `staged`, give it `--staged`. For all other targets, give it `"${merge_base}..HEAD"`. When the target is a path or a directory, keep only the violations whose `file` is in that path.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--rounds N` | 3 | Hard cap on rounds. Each round costs three reviewers plus a `formatSource`, so raise it deliberately |
+| `--rounds N` | 3 | Hard cap on rounds. Each round costs four reviewers plus a `formatSource`, so raise it deliberately |
 | `--effort LEVEL` | `high` | Passed to `/code-review`. `high` and `max` broaden coverage and return uncertain findings, which the bar below is written to absorb |
 | `--min-severity LEVEL` | `low` | Apply only the findings with this severity or a higher one: `critical`, `high`, `medium`, or `low`. See **Severity** |
 | `--allow-dirty` | off | Accept that uncommitted tracked changes mix with the edits of this run |
@@ -64,6 +64,8 @@ They are independent and read the same diff, so dispatch them in one turn:
 
 - **the `custom-pr-reviewer` and `custom-pr-reviewer-naming` agents**, through the `Agent` tool, in the same turn. They count as one reviewer. `custom-pr-reviewer` covers ordering, idiom, and the functional vetoes. `custom-pr-reviewer-naming` covers only the names, and runs on a stronger model. Each one returns one report without editing anything, and they keep N rounds of full reports out of this loop's context. When an agent type is unavailable, continue the round with the other reviewers, and report which agent did not run.
 
+- **the `custom-pr-reviewer-patterns` agent**, through the `Agent` tool, in the same turn. It compares each new construct of the diff with its precedents in the repository: the shape of the precedent, the module placement, the dependencies, the return contracts, the lifecycle events, the public API and its semantic version, the work on frequent paths, and the commit titles against their diffs. Each finding names the precedent path. When the agent type is unavailable, continue the round with the other reviewers, and report that the agent did not run.
+
 - **the pr-reviewer**, through the `Bash` tool in the foreground, with a timeout of 600000 ms. It checks the diff against the rules in `pr-reviewer/rules` that the source formatter does not enforce. It ignores generated files, frontend sources, generated locale files, and lock files. Find it the way the pr-check validation `pr-reviewer.md` does:
 
 	```bash
@@ -91,11 +93,11 @@ They are independent and read the same diff, so dispatch them in one turn:
 	| `0`, `reviewed_files` is not empty | No violation | No finding from this reviewer |
 	| `0`, `reviewed_files` is empty | Each changed file is generated, frontend, or ignored | No finding. Say so in the summary |
 	| `1` | Violations | Each item of the `violations` array is one finding, with `file`, `line`, `rule`, `message`, and `fix` |
-	| `2` | The reviewer did not run, for example because `claude` is not on the `PATH` | Continue the round with the other two reviewers. Quote `${LOG_ERROR}` in the summary |
+	| `2` | The reviewer did not run, for example because `claude` is not on the `PATH` | Continue the round with the other reviewers. Quote `${LOG_ERROR}` in the summary |
 
 	With exit `0` or `1`, `${LOG_ERROR}` can name a rule group that gave no verdict. Quote it in the summary, because that group did not review the round.
 
-	When `${REVIEWER_HOME}/review.sh` does not exist, do not stop the loop. Run the other two reviewers, and say in the summary which path you tried. Tell the user to set `LIFERAY_PR_REVIEWER_HOME` or to check out `liferay-portal` next to this repository.
+	When `${REVIEWER_HOME}/review.sh` does not exist, do not stop the loop. Run the other reviewers, and say in the summary which path you tried. Tell the user to set `LIFERAY_PR_REVIEWER_HOME` or to check out `liferay-portal` next to this repository.
 
 **Never pass `--fix` or `--comment` to either.** A reviewer that edits the tree hides what it changed from the ledger, and one that comments publishes a finding this loop has not triaged yet.
 
@@ -113,6 +115,8 @@ A fingerprint already carrying a `Decline` or `Defer` verdict is not re-litigate
 
 The one exception: a finding is re-opened when the code under it changed since the verdict was written. The reason a verdict was given is part of the ledger precisely so this is a check and not a judgment call.
 
+A `Decline` is also re-opened when its reason breaks a rule of **Verify Before Judging**, for example a reason that names a data file as the subject of a test. When the user says that a verdict is wrong, re-open it, add `user` to its sources, and apply the decision of the user. Do not decline it again in a later run.
+
 ### Verify Before Judging
 
 Every survivor is read in the file before it earns a verdict. Three rules, each answering a measured failure of these reviewers:
@@ -121,9 +125,15 @@ Every survivor is read in the file before it earns a verdict. Three rules, each 
 
 - **A correctness claim reasoned from reading is a hypothesis.** Mutation-check it: mutate the code the finding says is wrong and require a test to go red. A mutation that stays green means the defect is not there, or nothing covers it — find out which before paying for a fix.
 
+- **A precedent is evidence only after you read it.** For a `custom-pr-reviewer-patterns` finding, open the precedent path that it names, and make sure that it does the same job as the new code. A precedent from another kind of class, or from code that the repository is moving away from, does not back the finding. When the patterns agent and Rule 001 agree, the precedent wins over a general rule.
+
 - **A pr-reviewer `fix` is a proposal.** Read the rule file `${REVIEWER_HOME}/rules/<rule>-*.md` and the code around the line before you give a verdict. A `fix` that starts with `Verify:` is one that the reviewer was not sure about. Treat it as a `PLAUSIBLE` finding.
 
 - **A rule number is only cited from its file.** The binding catalog is `${root}/pr-reviewer/rules/NNN-*.md` plus `STYLE.md`. Never carry a rule number a file does not back.
+
+- **A wrong rule number does not decline a finding.** When the cited rule does not cover the claim, search `pr-reviewer/rules` for a rule that does, and judge the claim against that rule. Decline only when no rule file covers the claim and the code has no defect.
+
+- **The subject of a test is a class, never a data file.** Rule 604 names an integration test `<Subject>Test` in the package `<subject package>.test`. A resource file, such as `resource-actions/default.xml`, a `.properties` file, or a JSON file, is data that a class reads. A test of that data has the reading class as its subject, for example `ResourceActionsImpl` for `resource-actions/*.xml`. Put the test in the test module that already tests that class, for example `portal-security-permission-test`. When no class `<Name>` exists for a test class `<Name>Test`, the finding is real. Never decline it with "the subject is a file" or "the subject has no package".
 
 ### Triage
 
@@ -136,7 +146,7 @@ Give every verified finding a severity (see **Severity**), then a class, and wri
 
 Make every edit the round is going to make. When an edit changed a file in `workspaces/liferay-sample-workspace`, run `workspaces/refresh_other_workspaces.sh` when it exists. The pr-reviewer does not flag the copies that the refresh writes, and without the refresh each copy keeps the old text and fails the pr-check validation Generated Workspace File. **Then** run `format-source` once over the union of the modules touched. Formatting per fix pays for a build and a pass of the formatter's manual rules each time, and half of what the reviewers raise the formatter settles for free.
 
-Then commit the edits of the round, per **Commits** below, and start the next round. The next round reads `${merge_base}..HEAD`, so all three reviewers see the edits of this round.
+Then commit the edits of the round, per **Commits** below, and start the next round. The next round reads `${merge_base}..HEAD`, so all the reviewers see the edits of this round.
 
 ## The Actionability Bar
 
@@ -153,6 +163,8 @@ This bar is the whole point of the loop: it decides when a finding is worth a ro
 - It cites a rule under `pr-reviewer/rules`, a proven defect, or a missing test for a branch this change introduces.
 
 **Defer** when the finding is real but outside this ticket. Name the follow-up ticket, or say plainly that none exists yet.
+
+**Defer** also each real finding about a commit title (`PAT-08`). The loop does not rewrite commits. The reason gives the new title, and the user changes it before the pull request.
 
 **Decline** on any of:
 
@@ -177,9 +189,9 @@ Give each finding one severity. The loop sets it after it reads the code. Do not
 | Severity | Use it when the finding is | Typical source |
 | --- | --- | --- |
 | **Critical** | A proven defect that breaks the feature, loses data, removes a permission check, opens a security gap, or breaks the build or a test | code-review `CONFIRMED`, a red mutation check |
-| **High** | A defect that is probable but not proven, a missing test for a branch that this change adds, or a finding that makes the reviewer reject the pull request | code-review `PLAUSIBLE` on correctness, custom-pr-reviewer `BLOCK` |
-| **Medium** | A violation of a rule in `pr-reviewer/rules` that does not change the behavior | pr-reviewer, custom-pr-reviewer `WARN` |
-| **Low** | A small improvement of readability or naming with a concrete edit and no rule violation | custom-pr-reviewer `NIT`, code-review `nit` |
+| **High** | A defect that is probable but not proven, a missing test for a branch that this change adds, or a finding that makes the reviewer reject the pull request | code-review `PLAUSIBLE` on correctness, custom-pr-reviewer `BLOCK`, custom-pr-reviewer-patterns `BLOCK` |
+| **Medium** | A violation of a rule in `pr-reviewer/rules`, or a departure from the precedent of the repository, that does not change the behavior | pr-reviewer, custom-pr-reviewer `WARN`, custom-pr-reviewer-patterns `WARN` |
+| **Low** | A small improvement of readability or naming with a concrete edit and no rule violation | custom-pr-reviewer `NIT`, custom-pr-reviewer-patterns `NIT`, code-review `nit` |
 
 Give a severity also to a finding that you decline or defer: it is the severity of the claim if the claim were true. The report uses it to sort the rows.
 
