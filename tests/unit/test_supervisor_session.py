@@ -103,6 +103,28 @@ async def test_a_closed_session_starts_again_with_the_message(tmp_path: Path) ->
     assert session_prompts(harness, "term_check_2")[0].startswith("[spyhop] LPD-1: ESPERA: ")
 
 
+async def test_a_session_with_a_new_handle_keeps_its_pane(tmp_path: Path) -> None:
+    harness, run, worktree = await failed_check(tmp_path)
+
+    harness.orca.pane_handles["pane_term_1"] = "term_moved"
+    harness.orca.prompt_errors.append(
+        OrcaCommandError("terminal_handle_stale", "terminal_handle_stale")
+    )
+    await harness.supervisor.supervise()
+
+    current = harness.worktrees.get(worktree.id)
+    verdict, wait = session_prompts(harness, "term_moved")
+
+    assert len(harness.orca.terminals) == 1
+    assert current is not None
+    assert (current.supervisor_terminal, current.supervisor_pane_key) == (
+        "term_moved",
+        "pane_term_1",
+    )
+    assert verdict.startswith("[spyhop] LPD-1: checkpoint ticket-info: FAIL")
+    assert wait.startswith("[spyhop] LPD-1: ESPERA: ")
+
+
 async def test_a_wait_that_does_not_reach_the_session_goes_again_until_it_arrives(
     tmp_path: Path,
 ) -> None:

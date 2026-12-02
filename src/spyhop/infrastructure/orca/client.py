@@ -265,6 +265,28 @@ class OrcaClient:
             ["terminal", "close", "--terminal", terminal], self._operation_timeout, uncertain=True
         )
 
+    async def find_terminal(self, orca_worktree_id: str, pane_key: str) -> str | None:
+        """The handle of the open terminal that shows the pane, or None. Orca
+        can give a terminal a new handle: the pane stays the same."""
+
+        result = await self._call(
+            ["terminal", "list", "--worktree", f"id:{orca_worktree_id}"],
+            self._operation_timeout,
+            uncertain=False,
+        )
+
+        for terminal in result.get("terminals") or []:
+            if (
+                isinstance(terminal, dict)
+                and f"{terminal.get('tabId')}:{terminal.get('leafId')}" == pane_key
+                and terminal.get("writable")
+                and not terminal.get("orphaned")
+                and isinstance(terminal.get("handle"), str)
+            ):
+                return str(terminal["handle"])
+
+        return None
+
     async def send_prompt(self, terminal: str, prompt: str) -> None:
         """Types ``prompt`` into the agent of the terminal and submits it."""
 

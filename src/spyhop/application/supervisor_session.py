@@ -7,9 +7,10 @@ command only when the user asks for it. It changes no file.
 
 The worktree row keeps the terminal and the pane of the session. The
 supervisor uses the pane to keep the session out of the agents of the run.
-When the terminal is gone, for example because the user closed it, the next
-message starts a new session. A message never stops the supervision: an
-error of Orca only goes to the log.
+When Orca refuses the handle, the session continues in the terminal that
+shows the same pane, if Orca gave it a new handle. When the pane is gone, for
+example because the user closed it, the next message starts a new session.
+A message never stops the supervision: an error of Orca only goes to the log.
 """
 
 import logging
@@ -82,17 +83,22 @@ class SupervisorSession:
 
                 return True
             except OrcaCommandError as error:
-                _log.info(
-                    "%s: supervisor session gone (%s); starting a new one",
-                    worktree.issue_key,
-                    error,
-                )
+                refusal = error
             except OrcaError as error:
                 _log.warning(
                     "%s: message not sent to the supervisor session: %s", worktree.issue_key, error
                 )
 
                 return False
+
+            handle = await self._find(current)
+
+            if handle is not None:
+                return await self._move(current, handle, message)
+
+            _log.info(
+                "%s: supervisor session gone (%s); starting a new one", worktree.issue_key, refusal
+            )
 
         return await self._start(current, message)
 
@@ -133,6 +139,40 @@ class SupervisorSession:
             _log.warning("%s: could not mark the Orca card: %s", worktree.issue_key, error)
 
         return delivered
+
+    async def _find(self, worktree: Worktree) -> str | None:
+        """The new handle of the terminal that shows the pane of the session,
+        or None when the pane is gone."""
+
+        if worktree.supervisor_pane_key is None:
+            return None
+
+        try:
+            handle = await self._terminal_host.find_terminal(
+                worktree.orca_worktree_id, worktree.supervisor_pane_key
+            )
+        except OrcaError as error:
+            _log.warning("%s: terminals of the worktree not read: %s", worktree.issue_key, error)
+
+            return None
+
+        return None if handle == worktree.supervisor_terminal else handle
+
+    async def _move(self, worktree: Worktree, handle: str, message: str) -> bool:
+        self._worktrees.set_supervisor(worktree.id, handle, worktree.supervisor_pane_key)
+
+        _log.info("%s: supervisor session now has the handle %s", worktree.issue_key, handle)
+
+        try:
+            await self._terminal_host.send_prompt(handle, message)
+        except OrcaError as error:
+            _log.warning(
+                "%s: message not sent to the supervisor session: %s", worktree.issue_key, error
+            )
+
+            return False
+
+        return True
 
     async def _start(self, worktree: Worktree, message: str) -> bool:
         prompt = self._context.supervisor_prompt(

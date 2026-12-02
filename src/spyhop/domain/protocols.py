@@ -84,6 +84,8 @@ class TerminalHost(Protocol):
 
     async def close_terminal(self, terminal: str) -> None: ...
 
+    async def find_terminal(self, orca_worktree_id: str, pane_key: str) -> str | None: ...
+
 
 class BoardMirror(Protocol):
     """Shows the progress of the runs on a board. Spyhop does not read the

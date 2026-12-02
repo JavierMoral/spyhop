@@ -168,6 +168,9 @@ class FakeOrca:
         self.names: dict[str, str] = {}
         self.prompt_errors: list[Exception] = []
         self.closed: list[str] = []
+        # The handle that find_terminal gives for each pane. Without one, the
+        # pane is gone.
+        self.pane_handles: dict[str, str] = {}
         # Answers of create_terminal, before the default one.
         self.terminal_answers: list[OrcaTerminal] = []
         # New worktrees are real Git repositories with one commit on master.
@@ -315,6 +318,9 @@ class FakeOrca:
 
     async def close_terminal(self, terminal: str) -> None:
         self.closed.append(terminal)
+
+    async def find_terminal(self, orca_worktree_id: str, pane_key: str) -> str | None:
+        return self.pane_handles.get(pane_key)
 
     async def send_prompt(self, terminal: str, prompt: str) -> None:
         # The /color and /rename commands are kept apart from the messages.

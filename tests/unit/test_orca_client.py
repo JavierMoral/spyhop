@@ -330,6 +330,27 @@ async def test_send_prompt_submits_the_text_to_the_terminal() -> None:
     ]
 
 
+async def test_find_terminal_gives_the_handle_of_the_open_pane() -> None:
+    terminals = [
+        {"handle": "term_old", "tabId": "tab", "leafId": "p1", "writable": False},
+        {"handle": "term_other", "tabId": "tab", "leafId": "p2", "writable": True},
+        {"handle": "term_new", "tabId": "tab", "leafId": "p1", "writable": True},
+    ]
+    answer = json.dumps({"ok": True, "result": {"terminals": terminals}})
+    runner = FakeRunner(answer, answer)
+
+    assert await client(runner).find_terminal("repo::/wt/LPD-1", "tab:p1") == "term_new"
+    assert await client(runner).find_terminal("repo::/wt/LPD-1", "tab:p3") is None
+    assert runner.calls[0][0] == [
+        str(ORCA),
+        "terminal",
+        "list",
+        "--worktree",
+        "id:repo::/wt/LPD-1",
+        "--json",
+    ]
+
+
 async def test_close_terminal_closes_one_terminal() -> None:
     runner = FakeRunner(json.dumps({"ok": True, "result": {}}))
 
