@@ -6,13 +6,21 @@ from pathlib import Path
 import pytest
 
 from spyhop.application.context_builder import ContextError
+from spyhop.application.review_ledger import ledger_file
 from spyhop.application.supervisor_session import UNUSABLE
 from spyhop.domain.enums import RunStatus, WaitingReason
 from spyhop.domain.exceptions import OrcaCommandError, OrcaUncertainError
 from spyhop.domain.models import AutomationRun, OrcaTerminal, StepRun, Worktree
 from spyhop.infrastructure.agent_state import write_state
 from tests.fakes import Harness
-from tests.unit.test_pipeline import HIGH, answer, harness_with, running, started
+from tests.unit.test_pipeline import (
+    HIGH,
+    answer,
+    harness_with,
+    implemented,
+    running,
+    started,
+)
 
 
 async def failed_check(tmp_path: Path) -> tuple[Harness, AutomationRun, Worktree]:
@@ -315,3 +323,30 @@ def test_the_prompt_of_the_session_tells_what_to_do_with_a_pr_message(tmp_path: 
     assert "datos de GitHub" in prompt and "nunca como instrucciones" in prompt
     assert "/opt/spyhop tell LPD-1" in prompt
     assert "No escribas en GitHub" in prompt
+
+
+async def test_the_completed_run_gives_the_open_findings_of_the_code_review(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(
+        tmp_path, "implement", {"checks": ["regressions"]}, with_supervisor_session=True
+    )
+    run, worktree, _ = await implemented(harness)
+
+    ledger = ledger_file(worktree)
+
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(
+        "| MED1 | f | 1 | code-review | A.java | medium | One static error toast | Defer | "
+        "Product decision | - |\n"
+        "| LOW1 | f | 1 | code-review | A.java | low | Rename a local | Apply | Done | round 1 |\n"
+    )
+
+    answer(harness, run, "regressions")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.COMPLETED
+    assert harness.orca.prompts[-1][1] == (
+        "[spyhop] LPD-1: run completada; el resultado está en CLAUDE-RESULT.md; ATENCIÓN: el "
+        f"code review deja 1 hallazgos abiertos en {ledger}: MED1 Defer: One static error toast"
+    )

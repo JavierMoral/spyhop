@@ -11,8 +11,14 @@ from datetime import datetime, timedelta
 
 from spyhop.application.checkpoint_runner import CheckRunner
 from spyhop.application.checkpoint_verdicts import VERDICTS_FILE
-from spyhop.application.context_builder import PLAN_FILE, RESULT_FILE, ContextBuilder
+from spyhop.application.context_builder import (
+    PLAN_FILE,
+    RESULT_FILE,
+    ContextBuilder,
+    oneline,
+)
 from spyhop.application.knowledge import KnowledgeWriter
+from spyhop.application.review_ledger import ledger_file, open_findings
 from spyhop.application.run_alerts import RunAlerts
 from spyhop.application.step_runner import log_file
 from spyhop.application.turn_progress import read_progress
@@ -105,7 +111,21 @@ class PhaseRunner:
             if self._knowledge is not None:
                 await self._knowledge.record(run)
 
-            await self._alerts.tell(run, f"run completada; el resultado está en {RESULT_FILE}")
+            text = f"run completada; el resultado está en {RESULT_FILE}"
+
+            findings = open_findings(worktree)
+
+            if findings:
+                text += (
+                    f"; ATENCIÓN: el code review deja {len(findings)} hallazgos abiertos en "
+                    f"{ledger_file(worktree)}: "
+                    + "; ".join(
+                        f"{finding.id} {finding.decision}: {oneline(finding.finding)}"
+                        for finding in findings
+                    )
+                )
+
+            await self._alerts.tell(run, text)
 
             return
 

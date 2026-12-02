@@ -323,6 +323,12 @@ command over the commits of the implementation, before the checks after it.
 In an Orca run, the implementation agent runs the command itself, before it
 writes CLAUDE-RESULT.md, and the phase does nothing more.
 
+When the run completes, Spyhop reads the ledger of `/code-review-loop` in the
+Git directory of the worktree. The message of the completed run gives each
+finding that stays open: a `Defer`, `Skip` or `Open` decision, or a declined
+`critical` or `high` finding. The session shows these findings and checks
+the reason of each one in the code.
+
 A run keeps the pipeline that it started with. A change of `pipelines:`
 applies to the runs that start after the change. The workflow of the run and
 the checkpoint files stay in use: a run whose workflow or checkpoint is

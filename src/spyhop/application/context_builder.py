@@ -211,10 +211,29 @@ def git_exclude_file(worktree_path: Path) -> Path:
     """info/exclude of the repository, read from the common Git directory as
     Git does, so it also works for linked worktrees."""
 
+    git_dir = worktree_git_dir(worktree_path)
+
+    common_dir_file = git_dir / "commondir"
+
+    if common_dir_file.is_file():
+        common_dir = Path(common_dir_file.read_text().strip())
+
+        if not common_dir.is_absolute():
+            common_dir = (git_dir / common_dir).resolve()
+    else:
+        common_dir = git_dir
+
+    return common_dir / "info" / "exclude"
+
+
+def worktree_git_dir(worktree_path: Path) -> Path:
+    """The Git directory of the worktree: ``.git`` itself, or the directory
+    that the ``gitdir:`` line of a linked worktree gives."""
+
     dot_git = worktree_path / ".git"
 
     if dot_git.is_dir():
-        return dot_git / "info" / "exclude"
+        return dot_git
 
     try:
         content = dot_git.read_text().strip()
@@ -229,17 +248,7 @@ def git_exclude_file(worktree_path: Path) -> Path:
     if not git_dir.is_absolute():
         git_dir = (worktree_path / git_dir).resolve()
 
-    common_dir_file = git_dir / "commondir"
-
-    if common_dir_file.is_file():
-        common_dir = Path(common_dir_file.read_text().strip())
-
-        if not common_dir.is_absolute():
-            common_dir = (git_dir / common_dir).resolve()
-    else:
-        common_dir = git_dir
-
-    return common_dir / "info" / "exclude"
+    return git_dir
 
 
 def add_exclusions(exclude_file: Path, patterns: tuple[str, ...]) -> None:
