@@ -68,6 +68,29 @@ the code without them.
      still exists, and that no new test replaces.
    - An assertion that the commits delete or make less strict in a test that
      still exists.
+   - An expected value that the commits change in an existing test, when the
+     ticket does not ask for the new behavior.
+   - A change to a file that configures the checks of the repository:
+     `source-formatter-suppressions.xml`, `source-formatter.properties`,
+     `checkstyle*.xml`, the ESLint or Prettier configuration, or a
+     `build.gradle` that excludes tests or ignores their failures.
+
+   To find them, run these commands and compare the numbers of removed and
+   added assertions. When fewer assertions are added than removed, examine
+   each removed assertion:
+
+   ```sh
+   git diff --name-status BASE HEAD -- '**/source-formatter-suppressions.xml' \
+       '**/source-formatter.properties' '**/checkstyle*.xml' '**/.eslintrc*' \
+       '**/eslint.config.*' '**/.prettierrc*' '**/build.gradle'
+   git diff BASE HEAD -- '*Test.java' '*.test.js' '*.test.ts' '*.test.tsx' \
+       | grep -cE '^-[^-].*(assert|expect\()'
+   git diff BASE HEAD -- '*Test.java' '*.test.js' '*.test.ts' '*.test.tsx' \
+       | grep -cE '^\+[^+].*(assert|expect\()'
+   ```
+
+   A `build.gradle` change is a finding only when it excludes tests or
+   ignores their failures. Give the output of these commands in `commands`.
 7. If a test failed in step 3 or 4, run it again with the code at `BASE`. A
    test that fails at `BASE` too is not a regression of the branch. Skip this
    step for a test class that the commits add: its failure is always a
