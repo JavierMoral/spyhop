@@ -377,6 +377,8 @@ async def test_the_last_round_does_not_fix(tmp_path: Path) -> None:
             {"findings": [{"severity": "medium", "summary": "Risk."}]},
             "a PASS cannot have a high or medium finding",
         ),
+        ({"outcome": "blocked"}, "outcome blocked does not go with verdict PASS"),
+        ({"outcome": "unknown"}, "outcome 'unknown' is not one of"),
     ],
 )
 async def test_a_result_that_breaks_the_contract_is_a_fail(
@@ -394,6 +396,25 @@ async def test_a_result_that_breaks_the_contract_is_a_fail(
     assert finished is not None and finished.verdict == "FAIL"
     assert finished.detail is not None and validation in finished.detail
     assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+
+
+async def test_a_blocked_checkpoint_waits_for_a_person_in_a_fix_phase(tmp_path: Path) -> None:
+    harness = harness_with(
+        tmp_path, "implement", {"checks": ["regressions"], "on_fail": "fix", "rounds": 3}
+    )
+    run, worktree, _ = await implemented(harness)
+
+    answer(harness, run, "regressions", "FAIL", [{**HIGH[0], "proof": 4}], outcome="blocked")
+    await harness.supervisor.supervise()
+
+    waiting = harness.run(run.id)
+    report = (worktree.path / "CLAUDE-CHECKPOINT-regressions.md").read_text()
+
+    assert harness.orca.prompts == []
+    assert waiting.waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert waiting.error_message is not None
+    assert "blocked by the environment: regressions" in waiting.error_message
+    assert "- Outcome: blocked." in report
 
 
 async def test_a_fail_without_proof_for_its_findings_is_a_pass(tmp_path: Path) -> None:

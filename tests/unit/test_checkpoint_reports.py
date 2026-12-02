@@ -73,3 +73,26 @@ def test_a_fail_without_proof_and_without_commands_stays_a_fail() -> None:
     assert validate(data, HEAD).verdict == "FAIL"
 
 
+def test_a_result_with_an_outcome_keeps_its_verdict() -> None:
+    finding = {"severity": "high", "proof": 1, "summary": "a"}
+    result = validate(payload("FAIL", [finding], outcome="not_reproduced"), HEAD)
+
+    assert result.verdict == "FAIL"
+    assert result.validation is None
+    assert (result.data or {})["findings"][0]["severity"] == "low"
+
+
+@pytest.mark.parametrize(
+    ("verdict", "outcome"),
+    [("PASS", "reproduced"), ("PASS", "fixed"), ("FAIL", "not_fixed"), ("FAIL", "blocked")],
+)
+def test_an_outcome_goes_with_its_verdict(verdict: str, outcome: str) -> None:
+    finding = [] if verdict == "PASS" else [{"severity": "high", "proof": 5, "summary": "a"}]
+
+    assert validate(payload(verdict, finding, outcome=outcome), HEAD).validation is None
+
+
+def test_an_outcome_against_its_verdict_breaks_the_contract() -> None:
+    result = validate(payload("FAIL", [], outcome="reproduced"), HEAD)
+
+    assert result.validation == "outcome reproduced does not go with verdict FAIL"

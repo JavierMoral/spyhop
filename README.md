@@ -326,7 +326,10 @@ the checkpoint files stay in use: a run whose workflow or checkpoint is
 removed waits for you.
 
 After a fix, the failed checks and the checks whose inputs changed run again:
-the round keeps each PASS whose inputs did not change. After a change of the
+the round keeps each PASS whose inputs did not change. When a round after a
+fix fails with the same failures as the round before it, the run waits for
+you and does not use its other rounds: the same checkpoints fail, with
+high or medium findings in the same files. After a change of the
 ticket, the failed checks run again. To run
 them again yourself, use `spyhop checkpoints rerun KEY`. To continue after a
 failed check that waits for you, use `spyhop checkpoints accept KEY`: the run
@@ -388,6 +391,14 @@ finding needs proof 3, and a medium finding proof 2. Spyhop lowers the
 severity of a finding with less proof, and the report shows the severity
 that the agent gave. A `FAIL` that has no high or medium finding after that
 becomes a `PASS`, so a finding without proof does not start a fix round.
+
+The `reproduce` and `verify-fix` checkpoints run the steps two times, and
+give an `outcome`: `reproduced` or `fixed` with a `PASS`, `not_reproduced`
+or `not_fixed` with a `FAIL`, and `blocked` when the environment cannot run
+the steps, for example when the bundle does not start. A `blocked`
+checkpoint waits for you, also in a phase with `on_fail: fix`, because a
+fix of the code does not change the environment. A result with an
+`outcome` keeps its verdict.
 
 Spyhop writes the verdicts to `CLAUDE-CHECKPOINTS.md`,
 and each report to `CLAUDE-CHECKPOINT-<name>.md`. `spyhop checkpoints plan`

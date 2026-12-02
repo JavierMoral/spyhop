@@ -24,12 +24,18 @@ _SEVERITIES = ("high", "medium", "low")
 # less proof goes down to the severity that its proof supports.
 _MIN_PROOF = {"high": 3, "medium": 2}
 
+# What a checkpoint that runs the steps of the ticket saw. ``blocked``: the
+# environment could not run the steps, for example the bundle did not start.
+OUTCOMES = ("reproduced", "not_reproduced", "fixed", "not_fixed", "blocked")
+_PASS_OUTCOMES = ("reproduced", "fixed")
+
 # The JSON object that each checkpoint gives, as `claude --json-schema` takes it.
 RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["verdict", "head", "commands", "findings"],
     "properties": {
         "verdict": {"enum": ["PASS", "FAIL"]},
+        "outcome": {"enum": list(OUTCOMES)},
         "head": {"type": "string"},
         "commands": {
             "type": "array",
@@ -121,6 +127,14 @@ def _contract_problem(data: dict[str, Any], expected_head: str) -> str | None:
     if not isinstance(data["commands"], list) or not isinstance(data["findings"], list):
         return "commands and findings must be lists"
 
+    outcome = data.get("outcome")
+
+    if outcome is not None and outcome not in OUTCOMES:
+        return f"outcome {outcome!r} is not one of {', '.join(OUTCOMES)}"
+
+    if outcome is not None and (data["verdict"] == "PASS") != (outcome in _PASS_OUTCOMES):
+        return f"outcome {outcome} does not go with verdict {data['verdict']}"
+
     if data["verdict"] == "PASS" and not data["commands"]:
         return "a PASS needs commands as evidence"
 
@@ -137,7 +151,7 @@ def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
     """A copy of ``data`` where each finding without the proof that its
     severity needs goes down to the severity that its proof supports, and
     keeps the severity of the agent in ``reported_severity``. A finding
-    without proof keeps its severity. A FAIL whose high
+    without proof keeps its severity. A FAIL without an outcome whose high
     and medium findings all go down becomes a PASS, with the verdict of the
     agent in ``reported_verdict``."""
 
@@ -168,6 +182,7 @@ def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
     if (
         lowered
         and data.get("verdict") == "FAIL"
+        and data.get("outcome") is None
         and data.get("commands")
         and not any(
             isinstance(finding, dict) and finding.get("severity") in _MIN_PROOF
@@ -233,6 +248,9 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
         f"- Agent: {AGENT_PREFIX}{row.name}. Inputs: {row.inputs}.",
         f"- Validation: {result.validation or 'OK'}.",
     ]
+
+    if data.get("outcome"):
+        lines.append(f"- Outcome: {data['outcome']}.")
 
     if data.get("reported_verdict"):
         lines.append(

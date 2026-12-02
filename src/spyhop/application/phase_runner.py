@@ -299,7 +299,7 @@ class PhaseRunner:
             await self._alerts.wait(run, WaitingReason.UNKNOWN_STATE, outcome.message)
         elif outcome.state == "passed":
             await self.enter(run, worktree, workflow, run.phase + 1)
-        elif phase.on_fail == "fix" and outcome.round < phase.rounds:
+        elif phase.on_fail == "fix" and outcome.round < phase.rounds and not outcome.stalled:
             await self.request_fix(run, worktree, outcome.failed)
         elif self._runs.take_acceptance(run.id):
             _log.info("%s: a person accepted the failed checkpoints", run.issue_key)

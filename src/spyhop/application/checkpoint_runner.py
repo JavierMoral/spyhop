@@ -21,6 +21,12 @@ cycle:
   change, as a row that does not run.
 - The supervisor session of the worktree, when there is one, gets the start
   of each round, the start of each checkpoint with its log, and each verdict.
+- A failed round whose failed checkpoints give the same high and medium
+  findings as the round before it is ``stalled``: the fix between them
+  changed nothing, so another fix round would only repeat it.
+- A failed round with a checkpoint whose outcome is ``blocked`` is also
+  ``stalled``: the environment could not run the steps, and a fix of the
+  code does not change that.
 - A checkpoint without a result in time is a FAIL. Spyhop stops its unit
   first, and the phase stays blocked while its process still runs, so that
   it cannot change the worktree under the next stage.
@@ -88,12 +94,15 @@ def checkpoint_prompt(name: str, base: str, head_sha: str, root: Path) -> str:
 class PhaseOutcome:
     """``running``: a stage runs. ``passed``: every checkpoint of the round
     passed. ``failed``: the round ended with a FAIL or a skipped checkpoint.
-    ``blocked``: the next stage cannot start, see ``message``."""
+    ``blocked``: the next stage cannot start, see ``message``. ``stalled``:
+    a failed round with the same failures as the round before it, or with a
+    checkpoint that the environment blocked. A person must act."""
 
     state: Literal["running", "passed", "failed", "blocked"]
     message: str
     round: int = 0
     failed: tuple[str, ...] = ()
+    stalled: bool = False
 
 
 class CheckRunner:
@@ -186,7 +195,20 @@ class CheckRunner:
         if skipped:
             detail += f"; skipped: {', '.join(sorted(skipped))}"
 
-        return PhaseOutcome("failed", detail, number, failed)
+        stalled = number > 1 and _failures(rows) == _failures(
+            self._checkpoint_runs.list_round(run.id, run.phase, number - 1)
+        )
+
+        if stalled:
+            detail += f"; the same failures as round {number - 1}"
+
+        environment = sorted(row.name for row in rows if _outcome(row) == "blocked")
+
+        if environment:
+            detail += f"; blocked by the environment: {', '.join(environment)}"
+            stalled = True
+
+        return PhaseOutcome("failed", detail, number, failed, stalled)
 
     async def _start_round(
         self,
@@ -396,6 +418,7 @@ class CheckRunner:
             await self._supervisor_session.tell(
                 worktree,
                 f"checkpoint {row.name}: {result.verdict}"
+                + (f", {outcome}" if (outcome := (result.data or {}).get("outcome")) else "")
                 + (f" ({result.validation})" if result.validation else "")
                 + f"; informe en {REPORT_FILE.format(name=row.name)}",
             )
@@ -463,6 +486,39 @@ class CheckRunner:
             for row in passed
             if row.inputs == fingerprint({key: values[key] for key in inputs[row.name]})
         ]
+
+
+def _failures(rows: Sequence[StepRun]) -> set[tuple[str, str | None, str | None]]:
+    """The failed checkpoints of a round, with the file and the severity of
+    each high and medium finding, or the validation of a FAIL without
+    findings. The summary and the line are not in it: they change between
+    two runs of the same checkpoint on the same defect."""
+
+    failures: set[tuple[str, str | None, str | None]] = set()
+
+    for row in rows:
+        if row.verdict != "FAIL":
+            continue
+
+        data = validate(read_output(row.output_file), row.head).data or {}
+        findings = [
+            (row.name, finding.get("file"), finding.get("severity"))
+            for finding in data.get("findings") or []
+            if isinstance(finding, dict) and finding.get("severity") in ("high", "medium")
+        ]
+
+        failures.update(findings or [(row.name, None, row.detail)])
+
+    return failures
+
+
+def _outcome(row: StepRun) -> str | None:
+    """The outcome that a failed checkpoint gives, when it gives one."""
+
+    if row.verdict != "FAIL":
+        return None
+
+    return (validate(read_output(row.output_file), row.head).data or {}).get("outcome")
 
 
 def _requested(run: AutomationRun, rows: Sequence[StepRun]) -> bool:

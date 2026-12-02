@@ -80,6 +80,12 @@ fields, and in the comments.
    clean and `HEAD` must be `BASE`.
 2. Read the ticket and its comments. Find the start state, the steps, the
    expected result, and the actual result.
+
+   Before you run a step, write two final states: the state that shows the
+   expected result, and the state that shows the actual result. Find the
+   value that is different between the two, for example a text on the page,
+   a field of a JSON response, or a row in the database. This value is the
+   discriminating state.
 3. Make sure that the bundle runs and that it has the code at `BASE`. If it
    does not answer on its port, start it and wait until it answers. Try to
    start it before you decide that it is not complete. In a complete bundle,
@@ -109,18 +115,33 @@ fields, and in the comments.
 
    If no tool can do a step, stop and give a FAIL with a medium finding for
    that step.
-6. Compare the result with the actual result and the expected result of the
-   ticket.
-7. If you opened the browser, close it with `browser_close`. Delete the
+6. Read the discriminating state, and compare it with the expected result and
+   the actual result of the ticket. Only read the state: do not change data
+   or call an API to cause a result.
+7. Make the start state again: remove what the steps changed, or make new
+   data. Then run the steps a second time, and compare the discriminating
+   state again. Add the number of the run, 1 or 2, to each entry of
+   `commands`. The result is valid only when the two runs give the same
+   result.
+8. If you opened the browser, close it with `browser_close`. Delete the
    temporary directory under `/tmp`. Leave the data in the bundle,
    because the agent that fixes the problem can use it. List it in
    `commands`.
 
 ## Verdict
 
-- `PASS`: the actual result of the ticket occurs. The bug is reproduced.
-- `FAIL`: the expected result occurs, a step cannot run, or the result is
-  different from both. Give a high finding with the step and the result.
+Give the verdict and the `outcome`:
+
+- `PASS`, outcome `reproduced`: the actual result of the ticket occurs in the
+  two runs. The bug is reproduced.
+- `FAIL`, outcome `not_reproduced`: the expected result occurs, the result is
+  different from both, or the two runs give different results. Give a high
+  finding with the step and the result of each run.
+- `FAIL`, outcome `blocked`: the environment cannot run the steps. For
+  example, the bundle does not start, a module does not deploy, the browser
+  is not available, or no tool can do a step. Give a finding with the error.
+
+Do not give `not_reproduced` when a step could not run: that is `blocked`.
 
 A PASS needs the output that shows the actual result. Put that output in
 `commands`. The reproduced bug is the expected result of this checkpoint,
@@ -133,6 +154,7 @@ Give your result as one JSON object of this form:
 ```json
 {
   "verdict": "<PASS or FAIL>",
+  "outcome": "<reproduced, not_reproduced or blocked>",
   "head": "<output of git rev-parse HEAD at the start>",
   "commands": [
     {"command": "<command, without passwords or tokens>", "result": "<exit code and the important lines of the output>"}
@@ -161,6 +183,8 @@ Give each finding a `proof` from 1 to 5:
 A high finding needs proof 3 or more. A medium finding needs proof 2 or more.
 Spyhop lowers the severity of a finding that has less proof, and a FAIL
 without a high or medium finding after that becomes a PASS.
+A result with an `outcome` keeps its verdict: only the severity of a
+finding changes.
 
 Add one entry to `commands` for each step, with the step number. Never put a
 password, a token, or a session cookie in the result.

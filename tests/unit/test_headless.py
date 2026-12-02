@@ -277,6 +277,61 @@ async def test_a_failed_check_gets_a_fix_turn_and_a_new_round(tmp_path: Path) ->
     assert harness.run(run.id).status is RunStatus.COMPLETED
 
 
+def finding(file: str, line: int, summary: str) -> list[dict[str, Any]]:
+    return [{"severity": "high", "file": file, "line": line, "summary": summary}]
+
+
+async def fixed_once(
+    tmp_path: Path, first: list[dict[str, Any]], second: list[dict[str, Any]]
+) -> tuple[Harness, AutomationRun]:
+    """A round fails with ``first``, a fix turn commits, and the next round
+    fails with ``second``."""
+
+    harness, run, worktree = await implementing(
+        tmp_path, "implement", {"checks": ["regressions"], "on_fail": "fix"}
+    )
+    [launch] = turns(harness)
+
+    commit(worktree)
+    done(launch, worktree)
+    await harness.supervisor.supervise()
+    answer(harness, run, "regressions", "FAIL", first)
+    await harness.supervisor.supervise()
+
+    [_, fix] = turns(harness)
+
+    commit(worktree, "class App { int fixed = 1; }\n")
+    done(fix, worktree)
+    await harness.supervisor.supervise()
+    answer(harness, run, "regressions", "FAIL", second)
+    await harness.supervisor.supervise()
+
+    return harness, run
+
+
+async def test_a_round_with_the_same_failures_after_a_fix_waits_for_a_person(
+    tmp_path: Path,
+) -> None:
+    harness, run = await fixed_once(
+        tmp_path, finding("App.java", 1, "Broken."), finding("App.java", 3, "Still broken.")
+    )
+    waiting = harness.run(run.id)
+
+    assert len(turns(harness)) == 2
+    assert waiting.waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert waiting.error_message is not None
+    assert "the same failures as round 1" in waiting.error_message
+
+
+async def test_a_round_with_other_failures_after_a_fix_gets_another_fix(tmp_path: Path) -> None:
+    harness, run = await fixed_once(
+        tmp_path, finding("App.java", 1, "Broken."), finding("Other.java", 1, "Broken.")
+    )
+
+    assert [row.turn for row in turns(harness)] == ["launch", "fix", "fix"]
+    assert harness.run(run.id).status is RunStatus.RUNNING
+
+
 async def test_a_fix_round_keeps_a_pass_whose_inputs_did_not_change(tmp_path: Path) -> None:
     harness, run, worktree = await implementing(
         tmp_path, "implement", {"checks": ["regressions", "security"], "on_fail": "fix"}
