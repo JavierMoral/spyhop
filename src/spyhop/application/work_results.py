@@ -82,7 +82,10 @@ def tool_uses(stream: Path) -> list[dict[str, Any]]:
 
 
 def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
-    """The commands of ``tests`` that no Bash call in ``stream`` contains."""
+    """The commands of ``tests`` that no Bash call in ``stream`` contains.
+
+    A leading ``cd <dir> &&`` does not count: the agent can run the same
+    command in a loop over directories or from another working directory."""
 
     commands = [
         _words(str((call.get("input") or {}).get("command") or ""))
@@ -90,11 +93,20 @@ def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
         if call.get("name") == "Bash"
     ]
 
-    return [test for test in tests if not any(_words(test) in command for command in commands)]
+    return [test for test in tests if not any(_without_cd(test) in command for command in commands)]
 
 
 def _words(command: str) -> str:
     return " ".join(command.split())
+
+
+def _without_cd(command: str) -> str:
+    parts = [part.strip() for part in _words(command).split("&&")]
+
+    while len(parts) > 1 and parts[0].startswith("cd "):
+        parts.pop(0)
+
+    return " && ".join(parts)
 
 
 def validate_work(payload: dict[str, Any] | None) -> WorkResult:

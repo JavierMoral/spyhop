@@ -87,3 +87,18 @@ def test_a_test_command_counts_as_run_inside_a_longer_bash_call(tmp_path: Path) 
 
     assert unrun_tests(("./gradlew test", "./gradlew check"), stream) == ["./gradlew check"]
     assert unrun_tests(("./gradlew test",), tmp_path / "missing.jsonl") == ["./gradlew test"]
+
+
+def test_a_test_command_counts_as_run_without_its_leading_cd(tmp_path: Path) -> None:
+    stream = tmp_path / "row.stream.jsonl"
+    call = {
+        "type": "tool_use",
+        "name": "Bash",
+        "input": {"command": "for m in a b; do (cd $m && ../../gradlew formatSource); done"},
+    }
+    stream.write_text(json.dumps({"type": "assistant", "message": {"content": [call]}}))
+
+    assert unrun_tests(("cd x/a && ../../gradlew formatSource",), stream) == []
+    assert unrun_tests(("cd x/a && ../../gradlew check",), stream) == [
+        "cd x/a && ../../gradlew check"
+    ]
