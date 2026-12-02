@@ -74,7 +74,8 @@ pipelines:                        # checkpoints are subagents in
       rounds: 3
   technical_task:
     - implement
-    - checks: [format, regressions, security, silent-failures, plan-alignment]
+    - checks: [format, regressions, security, silent-failures, plan-alignment,
+               acceptance-criteria]
       on_fail: fix
       rounds: 3
 

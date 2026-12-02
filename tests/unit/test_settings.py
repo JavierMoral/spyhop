@@ -44,7 +44,16 @@ def test_example_configuration_is_valid(tmp_path: Path) -> None:
     assert loaded.pipeline("technical_task") == (
         "implement",
         ChecksPhase(
-            ("format", "regressions", "security", "silent-failures", "plan-alignment"), "fix", 3
+            (
+                "format",
+                "regressions",
+                "security",
+                "silent-failures",
+                "plan-alignment",
+                "acceptance-criteria",
+            ),
+            "fix",
+            3,
         ),
     )
 

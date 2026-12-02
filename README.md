@@ -362,6 +362,10 @@ that the plan does not include, and temporary code. A change that answers a
 finding of another checkpoint, or that `CLAUDE-RESULT.md` declares, is not a
 failure. The `silent-failures` checkpoint finds the errors that the new code
 hides: empty catch blocks, fallbacks that hide a failure, and lost causes.
+The `acceptance-criteria` checkpoint, after `regressions` and `mutation`,
+verifies each acceptance criterion of the ticket in the code, in the tests,
+or in the running portal. It starts the bundle and uses the browser only for
+a criterion that needs the portal.
 The `mutation` checkpoint makes sure that the new tests fail without the
 production changes. It also compares each test with the ticket: a test must
 assert the value that shows the failure, with an input that is not easier
@@ -429,7 +433,13 @@ becomes a `PASS`, so a finding without proof does not start a fix round.
 The `reproduce` and `verify-fix` checkpoints run the steps two times, and
 give an `outcome`: `reproduced` or `fixed` with a `PASS`, `not_reproduced`
 or `not_fixed` with a `FAIL`, and `blocked` when the environment cannot run
-the steps, for example when the bundle does not start. A `blocked`
+the steps, for example when the bundle does not start. The
+`acceptance-criteria` checkpoint gives the state of each acceptance
+criterion of the ticket in `criteria` (`met`, `partial`, `not_met` or
+`unverifiable`, which counts as `partial`), and the grade in `outcome`:
+`met` with a `PASS`, `partially_met` or `not_met` with a `FAIL`, and
+`blocked` when the ticket has no criteria or the environment cannot run the
+portal. A `partially_met` or `not_met` result starts a fix round. A `blocked`
 checkpoint waits for you, also in a phase with `on_fail: fix`, because a
 fix of the code does not change the environment. A result with an
 `outcome` keeps its verdict.
@@ -439,9 +449,9 @@ and each report to `CLAUDE-CHECKPOINT-<name>.md`. `spyhop checkpoints plan`
 validates the checkpoints of a workflow, and `spyhop doctor` validates the
 checkpoints of each pipeline.
 
-The `reproduce` and `verify-fix` checkpoints use a browser for the steps that
-need the UI of the portal. The browser comes from the Playwright plugin of
-Claude Code, and the tools of the plugin
+The `reproduce`, `verify-fix`, and `acceptance-criteria` checkpoints use a
+browser for the steps that need the UI of the portal. The browser comes
+from the Playwright plugin of Claude Code, and the tools of the plugin
 (`mcp__plugin_playwright_playwright__browser_*`) in `tools:` ask for it. For
 these checkpoints only, Spyhop starts the browser without a display and with
 a profile in memory. The browser writes its screenshots to

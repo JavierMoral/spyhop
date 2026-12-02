@@ -26,8 +26,24 @@ _MIN_PROOF = {"high": 3, "medium": 2}
 
 # What a checkpoint that runs the steps of the ticket saw. ``blocked``: the
 # environment could not run the steps, for example the bundle did not start.
-OUTCOMES = ("reproduced", "not_reproduced", "fixed", "not_fixed", "blocked")
-_PASS_OUTCOMES = ("reproduced", "fixed")
+# ``met``, ``partially_met`` and ``not_met``: the grade of the acceptance
+# criteria, which the ``criteria`` of the result give.
+OUTCOMES = (
+    "reproduced",
+    "not_reproduced",
+    "fixed",
+    "not_fixed",
+    "met",
+    "partially_met",
+    "not_met",
+    "blocked",
+)
+_PASS_OUTCOMES = ("reproduced", "fixed", "met")
+_GRADES = ("met", "partially_met", "not_met")
+
+# The state of one acceptance criterion. ``unverifiable`` counts as
+# ``partial`` in the grade.
+CRITERION_STATES = ("met", "partial", "not_met", "unverifiable")
 
 # A finding with ``pre_existing: true`` describes a defect that is already in
 # BASE and that the ticket does not ask to fix. It does not make the
@@ -41,6 +57,18 @@ RESULT_SCHEMA: dict[str, Any] = {
         "verdict": {"enum": ["PASS", "FAIL"]},
         "outcome": {"enum": list(OUTCOMES)},
         "head": {"type": "string"},
+        "criteria": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["criterion", "state", "evidence"],
+                "properties": {
+                    "criterion": {"type": "string"},
+                    "state": {"enum": list(CRITERION_STATES)},
+                    "evidence": {"type": "string"},
+                },
+            },
+        },
         "commands": {
             "type": "array",
             "items": {
@@ -140,6 +168,23 @@ def _contract_problem(data: dict[str, Any], expected_head: str) -> str | None:
     if outcome is not None and (data["verdict"] == "PASS") != (outcome in _PASS_OUTCOMES):
         return f"outcome {outcome} does not go with verdict {data['verdict']}"
 
+    if outcome in _GRADES:
+        criteria = data.get("criteria")
+
+        if not isinstance(criteria, list) or not criteria:
+            return f"outcome {outcome} needs the criteria"
+
+        if any(
+            not isinstance(criterion, dict) or criterion.get("state") not in CRITERION_STATES
+            for criterion in criteria
+        ):
+            return f"each criterion needs a state: {', '.join(CRITERION_STATES)}"
+
+        grade = _grade([criterion["state"] for criterion in criteria])
+
+        if outcome != grade:
+            return f"outcome {outcome} does not go with the criteria, which give {grade}"
+
     if data["verdict"] == "PASS" and not data["commands"]:
         return "a PASS needs commands as evidence"
 
@@ -147,6 +192,16 @@ def _contract_problem(data: dict[str, Any], expected_head: str) -> str | None:
         return "a PASS cannot have a high or medium finding that the branch introduces"
 
     return None
+
+
+def _grade(states: list[str]) -> str:
+    if all(state == "met" for state in states):
+        return "met"
+
+    if all(state == "not_met" for state in states):
+        return "not_met"
+
+    return "partially_met"
 
 
 def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
@@ -274,6 +329,21 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
             f"- The agent gave {data['reported_verdict']}, but each high or medium finding "
             "is pre-existing or does not have the proof that its severity needs."
         )
+
+    criteria = [
+        criterion for criterion in data.get("criteria") or [] if isinstance(criterion, dict)
+    ]
+
+    if criteria:
+        lines += ["", "### Acceptance criteria", ""]
+
+        for number, criterion in enumerate(criteria, 1):
+            lines.append(
+                f"{number}. **{criterion.get('state', '')}**: {criterion.get('criterion', '')}"
+            )
+
+            if criterion.get("evidence"):
+                lines.append(f"   Evidence: {criterion['evidence']}")
 
     lines += [
         "",

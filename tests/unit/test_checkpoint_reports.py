@@ -132,3 +132,48 @@ def test_a_pass_cannot_have_a_new_high_finding() -> None:
     assert validate(payload("PASS", [finding]), HEAD).validation == (
         "a PASS cannot have a high or medium finding that the branch introduces"
     )
+
+
+def criteria(*states: str) -> list[dict[str, str]]:
+    return [
+        {"criterion": f"c{i}", "state": state, "evidence": "e"} for i, state in enumerate(states)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("verdict", "outcome", "states"),
+    [
+        ("PASS", "met", ("met", "met")),
+        ("FAIL", "not_met", ("not_met", "not_met")),
+        ("FAIL", "partially_met", ("met", "not_met")),
+        ("FAIL", "partially_met", ("met", "partial")),
+        ("FAIL", "partially_met", ("met", "unverifiable")),
+        ("FAIL", "partially_met", ("not_met", "unverifiable")),
+    ],
+)
+def test_the_grade_of_the_criteria_goes_with_the_outcome(
+    verdict: str, outcome: str, states: tuple[str, ...]
+) -> None:
+    finding = [] if verdict == "PASS" else [{"severity": "high", "proof": 5, "summary": "a"}]
+    data = payload(verdict, finding, outcome=outcome, criteria=criteria(*states))
+
+    result = validate(data, HEAD)
+
+    assert result.validation is None
+    assert result.verdict == verdict
+
+
+def test_an_outcome_against_the_criteria_breaks_the_contract() -> None:
+    data = payload("PASS", [], outcome="met", criteria=criteria("met", "unverifiable"))
+
+    assert validate(data, HEAD).validation == (
+        "outcome met does not go with the criteria, which give partially_met"
+    )
+
+
+def test_a_grade_without_criteria_breaks_the_contract() -> None:
+    finding = [{"severity": "high", "proof": 5, "summary": "a"}]
+
+    assert validate(payload("FAIL", finding, outcome="not_met"), HEAD).validation == (
+        "outcome not_met needs the criteria"
+    )
