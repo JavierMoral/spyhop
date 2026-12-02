@@ -44,6 +44,8 @@ from spyhop.domain.clock import utc_now
 from spyhop.domain.exceptions import SpyhopError
 from spyhop.domain.models import AgentExecution
 from spyhop.infrastructure.agent_state import AGENT_STATES, pane_key, write_state
+from spyhop.infrastructure.fact_gate import GATE_STATES
+from spyhop.infrastructure.fact_gate import gate as fact_gate
 from spyhop.infrastructure.jira.mapping import ticket_text
 from spyhop.infrastructure.persistence.database import connect
 from spyhop.infrastructure.persistence.repositories import (
@@ -562,3 +564,28 @@ def hook() -> None:
             _wake()
     except Exception as error:  # noqa: BLE001
         logging.getLogger("spyhop").debug("hook ignored: %s", error)
+
+
+@app.command(hidden=True)
+def gate() -> None:
+    """Refuse the first change of each existing file in a Claude session,
+    with the facts to give first (agents.fact_gate). The PreToolUse hook of
+    each worktree runs this command with the event on stdin."""
+
+    # A hook must never stop Claude: any problem here lets the call go through.
+
+    try:
+        reason = fact_gate(state_dir() / GATE_STATES, json.loads(sys.stdin.read() or "{}"))
+    except Exception as error:  # noqa: BLE001
+        logging.getLogger("spyhop").debug("gate ignored: %s", error)
+
+        return
+
+    if reason is not None:
+        decision = {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+
+        typer.echo(json.dumps({"hookSpecificOutput": decision}))

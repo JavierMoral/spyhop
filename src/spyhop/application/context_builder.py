@@ -76,8 +76,10 @@ class ContextBuilder:
         recall_command: str | None = None,
         spyhop: Path = Path("spyhop"),
         team: str | None = None,
+        fact_gate: bool = False,
     ) -> None:
         self._templates = templates
+        self._fact_gate = fact_gate
         self._orca_executable = orca_executable
         self._recall_command = recall_command
         self._spyhop = spyhop
@@ -126,6 +128,7 @@ class ContextBuilder:
             build_commands=list(workflow.build_commands),
             orca_commands=self._orca_commands(),
             spyhop=str(self._spyhop),
+            fact_gate=self._fact_gate,
         )
 
         try:

@@ -241,6 +241,7 @@ def _agents(
         settings.knowledge.recall_command,
         spyhop_executable(),
         settings.application.team,
+        settings.agents.fact_gate,
     )
     supervisor_session = SupervisorSession(
         worktrees=worktrees,

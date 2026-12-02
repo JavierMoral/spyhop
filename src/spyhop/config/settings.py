@@ -198,6 +198,9 @@ class AgentSettings(BaseModel):
     # every this many minutes. 0: no progress messages.
     progress_minutes: float = Field(default=15, ge=0)
     code_review_timeout_minutes: float = Field(default=120, gt=0)
+    # Refuse the first change of each existing file in a session of an agent,
+    # until the agent gives its callers and tests (see fact_gate).
+    fact_gate: bool = False
 
     @field_validator("review_command")
     @classmethod

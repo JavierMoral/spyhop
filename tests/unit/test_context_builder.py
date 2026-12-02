@@ -223,6 +223,20 @@ def test_the_settings_record_the_end_of_the_supervisor_session(tmp_path: Path) -
     assert not any("declare" in rule for rule in settings["permissions"]["allow"])
 
 
+def test_the_fact_gate_adds_a_hook_before_each_change(tmp_path: Path) -> None:
+    context = ContextBuilder(
+        template_environment(tmp_path), ORCA, spyhop=Path("/bin/spyhop"), fact_gate=True
+    )
+    hooks = json.loads(context.render_settings(workflow()))["hooks"]
+
+    assert hooks["PreToolUse"] == [
+        {
+            "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+            "hooks": [{"type": "command", "command": "/bin/spyhop gate"}],
+        }
+    ]
+
+
 def test_the_task_names_the_team_of_the_person(tmp_path: Path) -> None:
     team = ContextBuilder(template_environment(tmp_path), ORCA, team="@liferay-page-management")
 

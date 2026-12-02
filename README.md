@@ -406,6 +406,18 @@ mkdir -p ~/.config/environment.d
 echo "PATH=$PATH" > ~/.config/environment.d/path.conf
 ```
 
+### The fact gate
+
+With `agents.fact_gate: true`, a PreToolUse hook in
+`.claude/settings.local.json` refuses the first change of each existing file
+in a session of an agent. The refusal asks the agent for facts: the files
+that call the file, the public API that the change affects, the tests that
+cover it, and the step of `CLAUDE-PLAN.md` that the change implements. The
+next attempt on the same file goes through. New files and the `CLAUDE-*.md`
+files are not gated. The setting applies to the worktrees that Spyhop
+prepares after the change. It is off by default: each gated file costs one
+more tool call.
+
 ### Earlier findings
 
 The `knowledge` section connects Spyhop to a knowledge base of your own:

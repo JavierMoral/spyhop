@@ -103,6 +103,7 @@ agents:
   # implement_timeout_minutes: 360   # a turn without a result stops, and the agent continues
   # code_review_timeout_minutes: 120
   # progress_minutes: 15          # the progress of a long turn goes to the supervisor session; 0: never
+  # fact_gate: false              # the first change of each file waits for its callers and tests
 
 knowledge:                        # findings of earlier tickets
   # recall_command: /recall       # the agent searches with keywords of the ticket before it plans

@@ -30,5 +30,12 @@
     an Orca terminal, so that Spyhop starts a new one (see AgentSupervisor). -#}
 {%- set hook = [{"type": "command", "command": spyhop ~ " hook"}] -%}
 {%- set hooks = {"SessionEnd": [{"hooks": hook}]} -%}
+{#- agents.fact_gate: the first change of each existing file waits for the
+    facts that `spyhop gate` asks for. -#}
+{%- if fact_gate -%}
+{%- set gate = [{"type": "command", "command": spyhop ~ " gate"}] -%}
+{%- do hooks.update({"PreToolUse": [
+    {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": gate}]}) -%}
+{%- endif -%}
 {{ {"permissions": {"defaultMode": "acceptEdits", "allow": allow, "deny": deny}, "hooks": hooks}
     | tojson(indent=2) }}
