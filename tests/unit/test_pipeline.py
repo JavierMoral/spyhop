@@ -396,6 +396,23 @@ async def test_a_result_that_breaks_the_contract_is_a_fail(
     assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
 
 
+async def test_a_fail_without_proof_for_its_findings_is_a_pass(tmp_path: Path) -> None:
+    harness = harness_with(tmp_path, "implement", {"checks": ["regressions"], "on_fail": "fix"})
+    run, worktree, _ = await implemented(harness)
+    [row] = running(harness, run)
+
+    answer(harness, run, "regressions", "FAIL", [{**HIGH[0], "proof": 1}])
+    await harness.supervisor.supervise()
+
+    finished = harness.checkpoint_runs.get(row.id)
+    report = (worktree.path / "CLAUDE-CHECKPOINT-regressions.md").read_text()
+
+    assert finished is not None and finished.verdict == "PASS"
+    assert harness.run(run.id).status is RunStatus.COMPLETED
+    assert "**low** (proof 1, given as high)" in report
+    assert "The agent gave FAIL" in report
+
+
 def git_threads(monkeypatch: pytest.MonkeyPatch) -> list[threading.Thread]:
     """The threads in which the checkpoint runner asks Git."""
 

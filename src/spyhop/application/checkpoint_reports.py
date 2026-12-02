@@ -17,6 +17,13 @@ REPORT_FILE = "CLAUDE-CHECKPOINT-{name}.md"
 
 _SEVERITIES = ("high", "medium", "low")
 
+# The proof of a finding, from weak to strong: 1 the agent says so, 2 it
+# points at a file:line, 3 it follows the failure step by step, 4 it ran a
+# command that shows the failure, 5 it saw the failure in the running portal.
+# A high finding needs proof 3, and a medium finding proof 2. A finding with
+# less proof goes down to the severity that its proof supports.
+_MIN_PROOF = {"high": 3, "medium": 2}
+
 # The JSON object that each checkpoint gives, as `claude --json-schema` takes it.
 RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -36,9 +43,10 @@ RESULT_SCHEMA: dict[str, Any] = {
             "type": "array",
             "items": {
                 "type": "object",
-                "required": ["severity", "summary"],
+                "required": ["severity", "proof", "summary"],
                 "properties": {
                     "severity": {"enum": list(_SEVERITIES)},
+                    "proof": {"type": "integer", "minimum": 1, "maximum": 5},
                     "file": {"type": ["string", "null"]},
                     "line": {"type": ["integer", "null"]},
                     "summary": {"type": "string"},
@@ -90,6 +98,7 @@ def validate(payload: dict[str, Any] | None, expected_head: str) -> CheckpointRe
     if not isinstance(data, dict):
         return CheckpointResult("FAIL", "the result has no JSON object", None)
 
+    data = _weigh_proof(data)
     problem = _contract_problem(data, expected_head)
 
     if problem:
@@ -122,6 +131,66 @@ def _contract_problem(data: dict[str, Any], expected_head: str) -> str | None:
         return "a PASS cannot have a high or medium finding"
 
     return None
+
+
+def _weigh_proof(data: dict[str, Any]) -> dict[str, Any]:
+    """A copy of ``data`` where each finding without the proof that its
+    severity needs goes down to the severity that its proof supports, and
+    keeps the severity of the agent in ``reported_severity``. A finding
+    without proof keeps its severity. A FAIL whose high
+    and medium findings all go down becomes a PASS, with the verdict of the
+    agent in ``reported_verdict``."""
+
+    findings = data.get("findings")
+
+    if not isinstance(findings, list):
+        return data
+
+    weighed = []
+    lowered = False
+
+    for finding in findings:
+        if isinstance(finding, dict):
+            severity = _supported_severity(finding)
+
+            if severity != finding.get("severity"):
+                finding = {
+                    **finding,
+                    "severity": severity,
+                    "reported_severity": finding["severity"],
+                }
+                lowered = True
+
+        weighed.append(finding)
+
+    data = {**data, "findings": weighed}
+
+    if (
+        lowered
+        and data.get("verdict") == "FAIL"
+        and data.get("commands")
+        and not any(
+            isinstance(finding, dict) and finding.get("severity") in _MIN_PROOF
+            for finding in weighed
+        )
+    ):
+        data = {**data, "verdict": "PASS", "reported_verdict": "FAIL"}
+
+    return data
+
+
+def _supported_severity(finding: dict[str, Any]) -> Any:
+    severity = finding.get("severity")
+    proof = finding.get("proof")
+
+    if not isinstance(proof, int) or isinstance(proof, bool) or severity not in _MIN_PROOF:
+        return severity
+
+    for candidate in _SEVERITIES[_SEVERITIES.index(severity) :]:
+        if proof >= _MIN_PROOF.get(candidate, 1):
+            return candidate
+
+    return severity
 
 
 def structured_data(output: dict[str, Any]) -> Any:
@@ -163,6 +232,15 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
         "",
         f"- Agent: {AGENT_PREFIX}{row.name}. Inputs: {row.inputs}.",
         f"- Validation: {result.validation or 'OK'}.",
+    ]
+
+    if data.get("reported_verdict"):
+        lines.append(
+            f"- The agent gave {data['reported_verdict']}, but no high or medium finding "
+            "has the proof that its severity needs."
+        )
+
+    lines += [
         "",
         "### Commands",
         "",
@@ -183,9 +261,15 @@ def append_report(root: Path, row: StepRun, result: CheckpointResult, now: datet
         if finding.get("line") is not None:
             location += f":{finding['line']}"
 
+        proof = f"proof {finding['proof']}" if finding.get("proof") is not None else ""
+
+        if finding.get("reported_severity"):
+            proof += f", given as {finding['reported_severity']}"
+
         lines.append(
-            f"{number}. **{finding.get('severity', '')}** `{location}`: "
-            f"{finding.get('summary', '')}"
+            f"{number}. **{finding.get('severity', '')}**"
+            + (f" ({proof})" if proof else "")
+            + f" `{location}`: {finding.get('summary', '')}"
         )
 
         if finding.get("evidence"):

@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from spyhop.application.checkpoint_reports import read_output
+from spyhop.application.checkpoint_reports import read_output, validate
 from spyhop.domain.models import AutomationRun, StepRun
 from spyhop.infrastructure.persistence.repositories import StepRunRepository
 from spyhop.infrastructure.process.command_runner import (
@@ -90,8 +90,7 @@ def fixed_findings(run: AutomationRun, rows: list[StepRun]) -> list[dict[str, An
 
 def _findings(row: StepRun) -> list[dict[str, Any]]:
     payload = read_output(row.output_file) if row.output_file.is_file() else None
-    output = payload.get("output") if payload else None
-    data = output.get("structured_output") if isinstance(output, dict) else None
+    data = validate(payload, row.head).data if payload else None
     findings = data.get("findings") if isinstance(data, dict) else None
 
     return [

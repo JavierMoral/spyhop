@@ -119,6 +119,7 @@ Give your result as one JSON object of this form:
   "findings": [
     {
       "severity": "high",
+      "proof": 4,
       "file": "<path>",
       "line": 77,
       "summary": "<one sentence: what is missing or wrong>",
@@ -127,6 +128,18 @@ Give your result as one JSON object of this form:
   ]
 }
 ```
+
+Give each finding a `proof` from 1 to 5:
+
+1. You say so.
+2. You give the `file:line` that shows it.
+3. You follow the failure step by step in the code.
+4. A command that you ran shows the failure. Put it in `commands`.
+5. You saw the failure in the running portal.
+
+A high finding needs proof 3 or more. A medium finding needs proof 2 or more.
+Spyhop lowers the severity of a finding that has less proof, and a FAIL
+without a high or medium finding after that becomes a PASS.
 
 Use `high` for a problem that a user can reach, `medium` for a probable
 problem, and `low` for a weak point or a risk that you could not verify.

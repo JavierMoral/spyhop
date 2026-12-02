@@ -379,7 +379,17 @@ tests does not run it again.
 The checkpoint gets the base and head SHAs and the worktree root. It must
 give a `verdict` (`PASS` or `FAIL`), the `head`, the `commands` that it ran
 and its `findings`. A `PASS` without commands, or with a high or medium
-finding, is a `FAIL`. Spyhop writes the verdicts to `CLAUDE-CHECKPOINTS.md`,
+finding, is a `FAIL`.
+
+Each finding has a `proof` from 1 to 5: 1 the agent says so, 2 it gives the
+`file:line`, 3 it follows the failure step by step, 4 a command shows the
+failure, and 5 the agent saw the failure in the running portal. A high
+finding needs proof 3, and a medium finding proof 2. Spyhop lowers the
+severity of a finding with less proof, and the report shows the severity
+that the agent gave. A `FAIL` that has no high or medium finding after that
+becomes a `PASS`, so a finding without proof does not start a fix round.
+
+Spyhop writes the verdicts to `CLAUDE-CHECKPOINTS.md`,
 and each report to `CLAUDE-CHECKPOINT-<name>.md`. `spyhop checkpoints plan`
 validates the checkpoints of a workflow, and `spyhop doctor` validates the
 checkpoints of each pipeline.

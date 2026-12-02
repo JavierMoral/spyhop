@@ -1,0 +1,75 @@
+from typing import Any
+
+import pytest
+
+from spyhop.application.checkpoint_reports import validate
+
+HEAD = "a" * 40
+
+
+def payload(verdict: str, findings: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+    data = {
+        "verdict": verdict,
+        "head": HEAD,
+        "commands": [{"command": "./gradlew test", "result": "0"}],
+        "findings": findings,
+        **extra,
+    }
+
+    return {"exit_code": 0, "output": {"is_error": False, "structured_output": data}}
+
+
+@pytest.mark.parametrize(
+    ("severity", "proof", "expected"),
+    [
+        ("high", 5, "high"),
+        ("high", 3, "high"),
+        ("high", 2, "medium"),
+        ("high", 1, "low"),
+        ("medium", 2, "medium"),
+        ("medium", 1, "low"),
+        ("low", 1, "low"),
+        ("high", None, "high"),
+    ],
+)
+def test_a_finding_keeps_only_the_severity_that_its_proof_supports(
+    severity: str, proof: int | None, expected: str
+) -> None:
+    finding: dict[str, Any] = {"severity": severity, "summary": "s"}
+
+    if proof is not None:
+        finding["proof"] = proof
+
+    [weighed] = (validate(payload("FAIL", [finding]), HEAD).data or {})["findings"]
+
+    assert weighed["severity"] == expected
+    assert weighed.get("reported_severity") == (severity if expected != severity else None)
+
+
+def test_a_fail_keeps_its_verdict_while_one_finding_has_proof() -> None:
+    findings = [
+        {"severity": "high", "proof": 1, "summary": "a"},
+        {"severity": "medium", "proof": 4, "summary": "b"},
+    ]
+
+    result = validate(payload("FAIL", findings), HEAD)
+
+    assert result.verdict == "FAIL"
+    assert result.validation is None
+
+
+def test_a_fail_without_proof_becomes_a_pass() -> None:
+    result = validate(payload("FAIL", [{"severity": "high", "proof": 1, "summary": "a"}]), HEAD)
+
+    assert result.verdict == "PASS"
+    assert result.validation is None
+    assert (result.data or {})["reported_verdict"] == "FAIL"
+
+
+def test_a_fail_without_proof_and_without_commands_stays_a_fail() -> None:
+    data = payload("FAIL", [{"severity": "high", "proof": 1, "summary": "a"}])
+    data["output"]["structured_output"]["commands"] = []
+
+    assert validate(data, HEAD).verdict == "FAIL"
+
+
