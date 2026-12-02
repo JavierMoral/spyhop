@@ -364,6 +364,46 @@ async def test_a_round_with_the_same_failures_after_a_fix_waits_for_a_person(
     assert "the same failures as round 1" in waiting.error_message
 
 
+async def test_a_fix_that_removes_an_assertion_waits_for_a_person_after_a_pass(
+    tmp_path: Path,
+) -> None:
+    harness, run, worktree = await implementing(
+        tmp_path, "implement", {"checks": ["regressions"], "on_fail": "fix"}
+    )
+    test = worktree.path / "src" / "test" / "AppTest.java"
+    [launch] = turns(harness)
+
+    test.parent.mkdir(parents=True)
+    test.write_text("class AppTest {\n  void test() {\n    assertEquals(2, size());\n  }\n}\n")
+    git(worktree.path, "add", ".")
+    commit(worktree)
+    done(launch, worktree)
+    await harness.supervisor.supervise()
+    answer(harness, run, "regressions", "FAIL")
+    await harness.supervisor.supervise()
+
+    [_, fix] = turns(harness)
+
+    test.write_text("class AppTest {\n  void test() {\n  }\n}\n")
+    commit(worktree, "class App { int fixed = 1; }\n")
+    done(fix, worktree)
+    await harness.supervisor.supervise()
+    answer(harness, run, "regressions")
+    await harness.supervisor.supervise()
+
+    waiting = harness.run(run.id)
+
+    assert len(turns(harness)) == 2
+    assert waiting.waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert waiting.error_message is not None
+    assert "removes 1 assertions from src/test/AppTest.java" in waiting.error_message
+
+    harness.runs.accept_failed_checks(run.id)
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.COMPLETED
+
+
 async def test_a_round_with_other_failures_after_a_fix_gets_another_fix(tmp_path: Path) -> None:
     harness, run = await fixed_once(
         tmp_path, finding("App.java", 1, "Broken."), finding("Other.java", 1, "Broken.")

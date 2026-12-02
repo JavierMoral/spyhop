@@ -48,6 +48,7 @@ from spyhop.domain.enums import WaitingReason
 from spyhop.domain.exceptions import SpyhopError
 from spyhop.domain.models import AgentExecution
 from spyhop.infrastructure.agent_state import AGENT_STATES, pane_key, write_state
+from spyhop.infrastructure.config_guard import guard as config_guard
 from spyhop.infrastructure.fact_gate import GATE_STATES
 from spyhop.infrastructure.fact_gate import gate as fact_gate
 from spyhop.infrastructure.jira.mapping import ticket_text
@@ -671,6 +672,31 @@ def gate() -> None:
         logging.getLogger("spyhop").debug("gate ignored: %s", error)
 
         return
+
+    _deny(reason)
+
+
+@app.command(hidden=True)
+def guard() -> None:
+    """Refuse each change of a file that configures the checks of the code.
+    The PreToolUse hook of each worktree runs this command with the event on
+    stdin."""
+
+    # A hook must never stop Claude: any problem here lets the call go through.
+
+    try:
+        reason = config_guard(json.loads(sys.stdin.read() or "{}"))
+    except Exception as error:  # noqa: BLE001
+        logging.getLogger("spyhop").debug("guard ignored: %s", error)
+
+        return
+
+    _deny(reason)
+
+
+def _deny(reason: str | None) -> None:
+    """Writes the answer of a PreToolUse hook that refuses the call for
+    ``reason``. Writes nothing for None, which lets the call go through."""
 
     if reason is not None:
         decision = {

@@ -24,6 +24,9 @@ cycle:
 - A failed round whose failed checkpoints give the same high and medium
   findings as the round before it is ``stalled``: the fix between them
   changed nothing, so another fix round would only repeat it.
+- A round after a fix whose commits make the checks less strict (see
+  check_weakening) fails and is ``stalled``, also when each checkpoint
+  passed. A person decides if the change is correct.
 - A failed round with a checkpoint whose outcome is ``blocked`` is also
   ``stalled``: the environment could not run the steps, and a fix of the
   code does not change that.
@@ -43,6 +46,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Literal
 
+from spyhop.application.check_weakening import weakenings
 from spyhop.application.checkpoint_inputs import input_values
 from spyhop.application.checkpoint_planner import CheckpointPlanner, Stage
 from spyhop.application.checkpoint_reports import (
@@ -59,7 +63,7 @@ from spyhop.application.context_builder import EXCLUDED_PATHS, add_exclusions, g
 from spyhop.application.step_runner import StepRunner, log_file
 from spyhop.application.supervisor_session import SupervisorSession
 from spyhop.domain.clock import Clock, utc_now
-from spyhop.domain.exceptions import UnitError
+from spyhop.domain.exceptions import ConfigurationError, UnitError
 from spyhop.domain.models import (
     AutomationRun,
     ChecksPhase,
@@ -68,7 +72,7 @@ from spyhop.domain.models import (
     Worktree,
 )
 from spyhop.domain.protocols import TicketGateway, UnitGateway
-from spyhop.infrastructure.git import has_changes, head
+from spyhop.infrastructure.git import has_changes, head, patch
 from spyhop.infrastructure.persistence.repositories import StepRunRepository
 
 _log = logging.getLogger(__name__)
@@ -96,8 +100,9 @@ class PhaseOutcome:
     """``running``: a stage runs. ``passed``: every checkpoint of the round
     passed. ``failed``: the round ended with a FAIL or a skipped checkpoint.
     ``blocked``: the next stage cannot start, see ``message``. ``stalled``:
-    a failed round with the same failures as the round before it, or with a
-    checkpoint that the environment blocked. A person must act."""
+    a failed round with the same failures as the round before it, with a
+    checkpoint that the environment blocked, or after a fix that makes the
+    checks less strict. A person must act."""
 
     state: Literal["running", "passed", "failed", "blocked"]
     message: str
@@ -179,7 +184,9 @@ class CheckRunner:
                 run, worktree, workflow, number, pending[0], skipped | started
             )
 
-        if not failed:
+        weakened = await self._weakened(run, worktree) if number > 1 else []
+
+        if not failed and not weakened:
             return PhaseOutcome("passed", "all checkpoints passed", number)
 
         if not agent_busy and await self._restart(run, worktree, workflow, rows):
@@ -191,13 +198,16 @@ class CheckRunner:
 
             return await self._start_round(run, worktree, workflow, phase, number + 1, kept)
 
-        detail = f"failed: {', '.join(failed)}"
+        detail = f"failed: {', '.join(failed)}" if failed else "passed"
 
         if skipped:
             detail += f"; skipped: {', '.join(sorted(skipped))}"
 
-        stalled = number > 1 and _failures(rows) == _failures(
-            self._checkpoint_runs.list_round(run.id, run.phase, number - 1)
+        stalled = (
+            bool(failed)
+            and number > 1
+            and _failures(rows)
+            == _failures(self._checkpoint_runs.list_round(run.id, run.phase, number - 1))
         )
 
         if stalled:
@@ -207,6 +217,10 @@ class CheckRunner:
 
         if environment:
             detail += f"; blocked by the environment: {', '.join(environment)}"
+            stalled = True
+
+        if weakened:
+            detail += f"; the fix rounds make the checks less strict: {', '.join(weakened)}"
             stalled = True
 
         return PhaseOutcome("failed", detail, number, failed, stalled)
@@ -423,6 +437,20 @@ class CheckRunner:
                 + (f" ({result.validation})" if result.validation else "")
                 + f"; informe en {REPORT_FILE.format(name=row.name)}",
             )
+
+    async def _weakened(self, run: AutomationRun, worktree: Worktree) -> list[str]:
+        """The changes since the first round of the phase that make the checks
+        less strict."""
+
+        first = self._checkpoint_runs.list_round(run.id, run.phase, 1)[0].head
+        changes = await asyncio.to_thread(patch, worktree.path, first)
+
+        if changes is None:
+            raise ConfigurationError(
+                f"Cannot read the changes of HEAD since {first} in {worktree.path}"
+            )
+
+        return weakenings(changes)
 
     def _skipped(self, phase: ChecksPhase, failed: Sequence[str]) -> set[str]:
         skipped: set[str] = set()

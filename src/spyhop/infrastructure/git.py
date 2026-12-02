@@ -103,6 +103,15 @@ def code_changes(worktree: Path, base: str) -> str | None:
     )
 
 
+def patch(worktree: Path, base: str) -> str | None:
+    """The changes of HEAD since ``base``, without context lines. None when
+    Git cannot tell."""
+
+    return _output(
+        worktree, "diff", "--no-color", "--no-renames", "--no-ext-diff", "--unified=0", base, "HEAD"
+    )
+
+
 def _rev_parse(path: Path, argument: str) -> str | None:
     return _git(path, "rev-parse", argument)
 

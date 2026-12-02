@@ -214,12 +214,18 @@ def test_recall_command_runs_before_the_plan(tmp_path: Path) -> None:
     assert f"`/recall {ticket().key} <palabras clave>`" in recall.render_task(ticket(), workflow())
 
 
-def test_the_settings_record_the_end_of_the_supervisor_session(tmp_path: Path) -> None:
+def test_the_settings_record_the_end_of_the_session_and_guard_the_check_files(
+    tmp_path: Path,
+) -> None:
     context = ContextBuilder(template_environment(tmp_path), ORCA, spyhop=Path("/bin/spyhop"))
     settings = json.loads(context.render_settings(workflow()))
     hook = [{"type": "command", "command": "/bin/spyhop hook"}]
+    guard = [{"type": "command", "command": "/bin/spyhop guard"}]
 
-    assert settings["hooks"] == {"SessionEnd": [{"hooks": hook}]}
+    assert settings["hooks"] == {
+        "SessionEnd": [{"hooks": hook}],
+        "PreToolUse": [{"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": guard}],
+    }
     assert not any("declare" in rule for rule in settings["permissions"]["allow"])
 
 
@@ -232,7 +238,10 @@ def test_the_fact_gate_adds_a_hook_before_each_change(tmp_path: Path) -> None:
     assert hooks["PreToolUse"] == [
         {
             "matcher": "Edit|Write|MultiEdit|NotebookEdit",
-            "hooks": [{"type": "command", "command": "/bin/spyhop gate"}],
+            "hooks": [
+                {"type": "command", "command": "/bin/spyhop guard"},
+                {"type": "command", "command": "/bin/spyhop gate"},
+            ],
         }
     ]
 

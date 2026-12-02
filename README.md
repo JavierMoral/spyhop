@@ -361,6 +361,16 @@ finding of another checkpoint, or that `CLAUDE-RESULT.md` declares, is not a
 failure. The `silent-failures` checkpoint finds the errors that the new code
 hides: empty catch blocks, fallbacks that hide a failure, and lost causes.
 
+An agent must not make the checks less strict. The `spyhop guard` hook
+refuses each change of a file that configures the checks: `checkstyle*.xml`,
+`source-formatter*`, the ESLint and Prettier configurations, and
+`.claude/settings*.json`. When the ticket needs such a change, make it
+yourself. After a fix, Spyhop also compares HEAD with the first round of the
+phase. When the fix changes one of these files, removes assertions from a
+test, or disables a test, the run waits for you, also when each checkpoint
+passed. Read the change, then run `spyhop checkpoints accept KEY` to
+continue.
+
 Spyhop owns its checkpoints, skills, and the scripts of its subagents, in
 [`src/spyhop/claude/agents/`](src/spyhop/claude/agents/),
 [`src/spyhop/claude/skills/`](src/spyhop/claude/skills/), and

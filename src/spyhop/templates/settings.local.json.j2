@@ -29,13 +29,14 @@
 {#- The hook records the end of the supervisor session, the only session in
     an Orca terminal, so that Spyhop starts a new one (see AgentSupervisor). -#}
 {%- set hook = [{"type": "command", "command": spyhop ~ " hook"}] -%}
-{%- set hooks = {"SessionEnd": [{"hooks": hook}]} -%}
-{#- agents.fact_gate: the first change of each existing file waits for the
-    facts that `spyhop gate` asks for. -#}
+{#- `spyhop guard` refuses each change of a file that configures the checks
+    of the code. agents.fact_gate: the first change of each existing file
+    also waits for the facts that `spyhop gate` asks for. -#}
+{%- set before_change = [{"type": "command", "command": spyhop ~ " guard"}] -%}
 {%- if fact_gate -%}
-{%- set gate = [{"type": "command", "command": spyhop ~ " gate"}] -%}
-{%- do hooks.update({"PreToolUse": [
-    {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": gate}]}) -%}
+{%- do before_change.append({"type": "command", "command": spyhop ~ " gate"}) -%}
 {%- endif -%}
+{%- set hooks = {"SessionEnd": [{"hooks": hook}], "PreToolUse": [
+    {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": before_change}]} -%}
 {{ {"permissions": {"defaultMode": "acceptEdits", "allow": allow, "deny": deny}, "hooks": hooks}
     | tojson(indent=2) }}
