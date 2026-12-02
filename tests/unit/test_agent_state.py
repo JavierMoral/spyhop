@@ -47,6 +47,12 @@ def test_the_pane_comes_from_spyhop_first_and_then_orca() -> None:
     assert pane_key({}) is None
 
 
+def test_a_claude_that_is_not_interactive_has_no_pane() -> None:
+    assert pane_key({"ORCA_PANE_KEY": "tab:leaf", "CLAUDE_CODE_ENTRYPOINT": "cli"}) == "tab:leaf"
+    assert pane_key({"ORCA_PANE_KEY": "tab:leaf", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}) is None
+    assert pane_key({"SPYHOP_PANE_KEY": "mine", "CLAUDE_CODE_ENTRYPOINT": "sdk-ts"}) is None
+
+
 def test_a_written_state_is_read_back(tmp_path: Path) -> None:
     now = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 

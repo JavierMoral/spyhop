@@ -2,7 +2,9 @@
 worktree through `spyhop hook`, one JSON file for each terminal pane.
 
 The pane comes from SPYHOP_PANE_KEY or, in an Orca terminal, ORCA_PANE_KEY:
-the same key that Spyhop stores for the agent at its launch.
+the same key that Spyhop stores for the agent at its launch. A `claude -p`
+that a hook or a script of the agent starts gets the pane of the agent too,
+so only the interactive Claude of the pane writes its state.
 """
 
 import json
@@ -18,6 +20,11 @@ from typing import Any
 AGENT_STATES = "agents"
 
 PANE_VARIABLES = ("SPYHOP_PANE_KEY", "ORCA_PANE_KEY")
+
+# Claude Code gives each `claude -p` and each SDK session an entrypoint that
+# starts with "sdk", also when its parent is an interactive Claude.
+
+ENTRYPOINT = "CLAUDE_CODE_ENTRYPOINT"
 
 # Notifications that mean the agent waits for a person.
 BLOCKING_NOTIFICATIONS = ("permission_prompt", "agent_needs_input", "elicitation_dialog")
@@ -68,6 +75,11 @@ def state_of(payload: dict[str, Any]) -> tuple[str, str | None] | None:
 
 
 def pane_key(environment: dict[str, str]) -> str | None:
+    """The pane of the agent, or None for a Claude that is not interactive."""
+
+    if environment.get(ENTRYPOINT, "").startswith("sdk"):
+        return None
+
     return next((environment[name] for name in PANE_VARIABLES if environment.get(name)), None)
 
 
