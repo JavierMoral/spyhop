@@ -139,7 +139,7 @@ def eval_checkpoint(
             for number in range(1, runs + 1):
                 typer.echo(f"== {eval_case.name}: run {number} of {runs}")
 
-                with tempfile.TemporaryDirectory(prefix="spyhop-eval-") as temporary:
+                with tempfile.TemporaryDirectory(prefix="worktree-") as temporary:
                     root = Path(temporary) / "portal"
                     base, head = build_repository(eval_case, root, task)
                     transcript = results_dir / f"{eval_case.name}-{number}.jsonl"

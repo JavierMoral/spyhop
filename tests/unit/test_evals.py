@@ -45,7 +45,7 @@ BASH_EVENT = {
 }
 
 TASK = (
-    "# Task: LPD-1\n\n## Eval Repository\n\nThis repository contains only these files. "
+    "# Task: LPD-1\n\n## Repository\n\nThis repository contains only these files. "
     "Do not search for other files.\n\n- `src/FooImpl.java`\n"
 )
 

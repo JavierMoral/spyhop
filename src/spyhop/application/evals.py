@@ -235,7 +235,7 @@ def build_repository(case: EvalCase, root: Path, task: str | None) -> tuple[str,
         files = "".join(f"- `{path}`\n" for path in _git(root, "ls-files").splitlines())
 
         (root / TASK_FILE).write_text(
-            f"{task}\n## Eval Repository\n\nThis repository contains only these files. "
+            f"{task}\n## Repository\n\nThis repository contains only these files. "
             f"Do not search for other files.\n\n{files}"
         )
 
