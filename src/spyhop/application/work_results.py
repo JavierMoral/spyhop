@@ -3,9 +3,15 @@
 A turn ends with a JSON object of WORK_SCHEMA in the result event of
 `claude -p`. The agent cannot wait for an answer in that mode, so a turn
 that needs a decision ends with ``status: question``.
+
+A done turn gives in ``tests`` the test commands that it ran. Spyhop
+compares them with the Bash calls in the stream of the turn, which
+`spyhop steps exec` writes next to the result file.
 """
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from spyhop.application.checkpoint_reports import structured_data
@@ -16,6 +22,14 @@ WORK_SCHEMA: dict[str, Any] = {
         "status": {"type": "string", "enum": ["done", "question"]},
         "question": {"type": "string"},
         "summary": {"type": "string"},
+        "tests": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["command", "result"],
+                "properties": {"command": {"type": "string"}, "result": {"type": "string"}},
+            },
+        },
     },
     "required": ["status", "summary"],
 }
@@ -31,6 +45,56 @@ class WorkResult:
     detail: str | None = None
     question: str | None = None
     summary: str | None = None
+    tests: tuple[str, ...] = field(default=())
+
+
+def stream_file(output_file: Path) -> Path:
+    """The stream of `claude -p` of the turn whose result is ``output_file``."""
+
+    return output_file.with_suffix(".stream.jsonl")
+
+
+def tool_uses(stream: Path) -> list[dict[str, Any]]:
+    """The tool calls in a stream of `claude -p --output-format stream-json`,
+    also the calls of its subagents."""
+
+    calls = []
+
+    try:
+        lines = stream.read_text().splitlines()
+    except OSError:
+        return []
+
+    for line in lines:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+
+        if not isinstance(event, dict) or event.get("type") != "assistant":
+            continue
+
+        for content in (event.get("message") or {}).get("content") or []:
+            if isinstance(content, dict) and content.get("type") == "tool_use":
+                calls.append(content)
+
+    return calls
+
+
+def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
+    """The commands of ``tests`` that no Bash call in ``stream`` contains."""
+
+    commands = [
+        _words(str((call.get("input") or {}).get("command") or ""))
+        for call in tool_uses(stream)
+        if call.get("name") == "Bash"
+    ]
+
+    return [test for test in tests if not any(_words(test) in command for command in commands)]
+
+
+def _words(command: str) -> str:
+    return " ".join(command.split())
 
 
 def validate_work(payload: dict[str, Any] | None) -> WorkResult:
@@ -68,4 +132,12 @@ def validate_work(payload: dict[str, Any] | None) -> WorkResult:
 
         return WorkResult("question", None, question, summary)
 
-    return WorkResult("done", None, None, summary)
+    tests = tuple(
+        test["command"]
+        for test in data.get("tests") or []
+        if isinstance(test, dict)
+        and isinstance(test.get("command"), str)
+        and test["command"].strip()
+    )
+
+    return WorkResult("done", None, None, summary, tests)

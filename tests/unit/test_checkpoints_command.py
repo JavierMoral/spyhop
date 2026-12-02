@@ -654,6 +654,7 @@ def test_exec_runs_a_work_turn_and_keeps_its_last_result(
     assert json.loads((tmp_path / "results" / "row.json").read_text())["output"][
         "structured_output"
     ] == {"status": "done"}
+    assert '"status": "done"' in (tmp_path / "results" / "row.stream.jsonl").read_text()
 
     [call] = calls.read_text().splitlines()
 

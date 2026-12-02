@@ -10,7 +10,7 @@ import typer
 from spyhop.application.checkpoint_planner import AGENT_PREFIX, CheckpointPlanner
 from spyhop.application.checkpoint_reports import RESULT_SCHEMA
 from spyhop.application.checkpoint_runner import checkpoint_prompt
-from spyhop.application.work_results import WORK_SCHEMA
+from spyhop.application.work_results import WORK_SCHEMA, stream_file
 from spyhop.cli.common import _wake, steps_app
 from spyhop.config.paths import claude_agents_dir
 from spyhop.infrastructure.claude_cli import run_agent
@@ -84,7 +84,13 @@ def steps_exec(
                 typer.echo(f"Step {name} ({'resume' if resume else 'start'} {session}) in {root}")
 
                 exit_code, result = _run_work(
-                    prompt_file.read_text(), session, resume, model, effort, root
+                    prompt_file.read_text(),
+                    session,
+                    resume,
+                    model,
+                    effort,
+                    root,
+                    stream_file(output),
                 )
         except Exception as error:
             typer.echo(f"{label} {name} stopped: {error!r}", err=True)
@@ -148,10 +154,12 @@ def _run_work(
     model: str | None,
     effort: str | None,
     root: Path,
+    stream: Path,
 ) -> tuple[int, dict[str, object] | None]:
     """Runs one turn of the main agent in the Claude session ``session``:
     the first turn starts the session, a later turn resumes it. The agent
-    cannot ask with AskUserQuestion: it ends the turn with a question."""
+    cannot ask with AskUserQuestion: it ends the turn with a question.
+    Writes each event of the stream to ``stream``."""
 
     options = [
         "--resume" if resume else "--session-id",
@@ -162,4 +170,4 @@ def _run_work(
         *(["--effort", effort] if effort else []),
     ]
 
-    return run_agent(None, prompt, WORK_SCHEMA, root, options=options)
+    return run_agent(None, prompt, WORK_SCHEMA, root, stream, options=options)

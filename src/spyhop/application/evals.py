@@ -37,6 +37,7 @@ from typing import Any, Literal
 import yaml
 
 from spyhop.application.checkpoint_reports import blocks, structured_data, validate
+from spyhop.application.work_results import tool_uses
 from spyhop.domain.exceptions import ConfigurationError
 
 _SHELL_KEYWORDS = {
@@ -705,7 +706,7 @@ def run_metrics(
     tools: Counter[str] = Counter()
     programs: Counter[str] = Counter()
 
-    for tool_use in _tool_uses(transcript):
+    for tool_use in tool_uses(transcript):
         tools[str(tool_use.get("name"))] += 1
 
         if tool_use.get("name") == "Bash":
@@ -776,27 +777,3 @@ def _programs(command: str) -> list[str]:
             start = False
 
     return programs
-
-
-def _tool_uses(transcript: Path) -> list[dict[str, Any]]:
-    tool_uses = []
-
-    try:
-        lines = transcript.read_text().splitlines()
-    except OSError:
-        return []
-
-    for line in lines:
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-
-        if not isinstance(event, dict) or event.get("type") != "assistant":
-            continue
-
-        for content in (event.get("message") or {}).get("content") or []:
-            if isinstance(content, dict) and content.get("type") == "tool_use":
-                tool_uses.append(content)
-
-    return tool_uses

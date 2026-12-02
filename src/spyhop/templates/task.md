@@ -103,7 +103,8 @@ CLAUDE-CHECKPOINTS.md. No edites esos ficheros.
 ## Deliverables (CLAUDE-RESULT.md)
 
 - Resumen de los cambios y commits creados.
-- Tests ejecutados y resultados.
+- Tests ejecutados y resultados: los mismos comandos que das en `tests` de la
+  salida estructurada del turno. Spyhop comprueba que el turno los ejecutó.
 - Riesgos o limitaciones detectados.
 - Visto pero no tocado: los problemas que has encontrado fuera del alcance del
   ticket y que no has cambiado, con fichero y línea, también los hallazgos

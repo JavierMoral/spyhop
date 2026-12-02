@@ -13,6 +13,7 @@ import pytest
 
 from spyhop.application import checkpoint_runner
 from spyhop.application.run_commands import RunCommandError, RunCommands
+from spyhop.application.work_results import stream_file
 from spyhop.application.work_runner import prompt_file
 from spyhop.domain.enums import RunStatus, WaitingReason
 from spyhop.domain.exceptions import UnitError
@@ -259,17 +260,36 @@ def end_turn(harness: Harness, run: AutomationRun) -> StepRun:
 
     assert row is not None
 
-    row.output_file.parent.mkdir(parents=True, exist_ok=True)
+    ran(row, TEST)
     row.output_file.write_text(
         json.dumps(
             {
                 "exit_code": 0,
-                "output": {"is_error": False, "structured_output": {"status": "done"}},
+                "output": {
+                    "is_error": False,
+                    "structured_output": {
+                        "status": "done",
+                        "tests": [{"command": TEST, "result": "0"}],
+                    },
+                },
             }
         )
     )
 
     return row
+
+
+TEST = "./gradlew test"
+
+
+def ran(row: StepRun, *commands: str) -> None:
+    """Writes the stream of the turn with a Bash call for each command."""
+
+    calls = [{"type": "tool_use", "name": "Bash", "input": {"command": c}} for c in commands]
+    event = {"type": "assistant", "message": {"content": calls}}
+
+    stream_file(row.output_file).parent.mkdir(parents=True, exist_ok=True)
+    stream_file(row.output_file).write_text(json.dumps(event) + "\n")
 
 
 async def implemented(harness: Harness) -> tuple[AutomationRun, Worktree, StepRun]:

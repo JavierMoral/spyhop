@@ -1,10 +1,12 @@
 """The outcome of a turn of an agent, from its result file."""
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from spyhop.application.work_results import WorkResult, validate_work
+from spyhop.application.work_results import WorkResult, unrun_tests, validate_work
 
 
 def payload(**output: Any) -> dict[str, Any]:
@@ -61,3 +63,27 @@ def payload(**output: Any) -> dict[str, Any]:
 )
 def test_the_outcome_of_a_turn(given: dict[str, Any] | None, expected: WorkResult) -> None:
     assert validate_work(given) == expected
+
+
+def test_a_done_turn_gives_its_test_commands() -> None:
+    given = payload(
+        structured_output={
+            "status": "done",
+            "summary": "ok",
+            "tests": [{"command": "./gradlew test", "result": "0"}, {"command": " ", "result": ""}],
+        }
+    )
+
+    assert validate_work(given).tests == ("./gradlew test",)
+
+
+def test_a_test_command_counts_as_run_inside_a_longer_bash_call(tmp_path: Path) -> None:
+    stream = tmp_path / "row.stream.jsonl"
+    call = {"type": "tool_use", "name": "Bash", "input": {"command": "cd a &&  ./gradlew\n test"}}
+    read = {"type": "tool_use", "name": "Read", "input": {"command": "./gradlew check"}}
+    stream.write_text(
+        "not json\n" + json.dumps({"type": "assistant", "message": {"content": [call, read]}})
+    )
+
+    assert unrun_tests(("./gradlew test", "./gradlew check"), stream) == ["./gradlew check"]
+    assert unrun_tests(("./gradlew test",), tmp_path / "missing.jsonl") == ["./gradlew test"]

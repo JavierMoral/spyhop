@@ -5,7 +5,9 @@ The first turn of an agent starts a Claude session with a known id. Each
 later turn resumes that session, so the agent keeps its context. A turn
 ends with a result: done, a question for a person, or nothing valid (lost).
 After a done turn, Spyhop checks the worktree: a turn that left
-uncommitted changes or did not write CLAUDE-RESULT.md is unfinished.
+uncommitted changes or did not write CLAUDE-RESULT.md is unfinished. So is
+a turn that made commits without test commands in its result, or whose
+result gives a test command that the turn did not run.
 """
 
 import asyncio
@@ -20,7 +22,7 @@ from spyhop.application.checkpoint_reports import read_output
 from spyhop.application.context_builder import PLAN_FILE, RESULT_FILE
 from spyhop.application.plan_chat import chat_lock, chat_runs
 from spyhop.application.step_runner import StepRunner
-from spyhop.application.work_results import validate_work
+from spyhop.application.work_results import WorkResult, stream_file, unrun_tests, validate_work
 from spyhop.config.settings import AgentSettings
 from spyhop.domain.clock import Clock, utc_now
 from spyhop.domain.exceptions import UnitError
@@ -164,7 +166,7 @@ class WorkRunner:
             outcome, detail = result.outcome, result.question or result.detail
 
             if outcome == "done":
-                problem = await self._unfinished(row, worktree)
+                problem = await self._unfinished(row, worktree, result)
 
                 if problem is not None:
                     outcome, detail = "unfinished", problem
@@ -209,7 +211,7 @@ class WorkRunner:
 
         return timedelta(minutes=minutes)
 
-    async def _unfinished(self, row: StepRun, worktree: Worktree) -> str | None:
+    async def _unfinished(self, row: StepRun, worktree: Worktree, result: WorkResult) -> str | None:
         """Why a done turn did not leave the worktree ready, or None."""
 
         if await asyncio.to_thread(has_changes, worktree.path):
@@ -224,10 +226,21 @@ class WorkRunner:
         # The plan agent writes the plan; the others write the result.
 
         written = PLAN_FILE if row.name == "plan" else RESULT_FILE
-        result = worktree.path / written
+        file = worktree.path / written
 
-        if not result.is_file() or result.stat().st_mtime < row.started_at.timestamp():
+        if not file.is_file() or file.stat().st_mtime < row.started_at.timestamp():
             return f"{written} was not written in this turn"
+
+        if row.name == "plan":
+            return None
+
+        if not result.tests and await asyncio.to_thread(head, worktree.path) != row.head:
+            return "the turn made commits and its result gives no test commands in tests"
+
+        unrun = unrun_tests(result.tests, stream_file(row.output_file))
+
+        if unrun:
+            return "the result gives test commands that the turn did not run: " + "; ".join(unrun)
 
         return None
 
