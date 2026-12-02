@@ -90,6 +90,28 @@ sub _report {
 	printf "%s\t%s:%d\t%s\n", $check, $path, $number, substr($text, 0, 160);
 }
 
+sub _camel_words {
+	my ($name) = @_;
+
+	return $name =~ /([A-Z]+(?![a-z])|[A-Z][a-z0-9]*|^[a-z][a-z0-9]*)/g;
+}
+
+sub _production_paths {
+	my @pathspecs = map { ":(glob)$_" } @_;
+
+	open my $fh, '-|', 'git', 'ls-files', '--', @pathspecs or return ();
+
+	return grep { !m{/test/|/testIntegration/|\.test\.[jt]sx?$} } map { chomp; $_ } <$fh>;
+}
+
+sub _class_paths {
+	my ($name) = @_;
+
+	return _production_paths(map { "**/$name.$_" } qw(java js jsx ts tsx));
+}
+
+my @test_methods;
+
 my $auxiliary_pattern = qr{^(?:is|was|are|were|be|been|has|have|had|does|do|did|can|could|will|would|should|must|may|might)$}i;
 
 sub _message_problem {
@@ -354,6 +376,42 @@ for my $path (@order) {
 
 			_report('JAVA_BOOLEAN_METHOD_NAME', $path, $index + 1, "boolean $name(...)");
 		}
+
+		# A test whose name maps to no class or method of the repository
+		# (rules 603 and 604, NAM-20 and NAM-23). It is the probe
+		# `git ls-files '**<Name>**.java'` of the reviewer. A test method is
+		# kept for one batched git grep after this loop.
+
+		my ($subject) = $path =~ m{/(\w+)Test\.java$};
+
+		if ($is_test && defined $subject && $content =~ /^public (?:abstract )?class \Q$subject\ETest\b/m) {
+			my $number = _line_of($content, $-[0]);
+
+			if ($added_lines{$path}{$number} && !_class_paths($subject)) {
+				my @words = _camel_words($subject);
+				my $prefix;
+
+				for my $count (reverse 1 .. $#words) {
+					my $candidate = join '', @words[0 .. $count - 1];
+
+					next unless _class_paths($candidate);
+
+					$prefix = $candidate;
+
+					last;
+				}
+
+				_report('NAME_WITHOUT_SUBJECT', $path, $number, "class ${subject}Test: git ls-files '**/$subject.java' finds no production class" . ($prefix ? "; the longest class that exists is $prefix" : ''));
+			}
+		}
+
+		if ($is_test) {
+			for my $index (0 .. $#lines) {
+				next unless $added_lines{$path}{$index + 1};
+
+				push @test_methods, [$path, $index + 1, $1] if $lines[$index] =~ /^\tpublic void test(\w+)\(/;
+			}
+		}
 	}
 
 	# A message without its linking verb, or a failure message that does not
@@ -475,5 +533,37 @@ for my $path (@order) {
 
 			_report('UNGATED_LABEL_CHANGE', $path, $number, "label now \"$key\" (was \"" . join('", "', sort keys %removed_keys) . "\") outside the feature flag gate");
 		}
+	}
+}
+
+# The method that each added test method names (rule 603, NAM-20): the
+# longest prefix of its words that a production Java file declares or calls.
+# Private methods count, as in testEscape for _escape.
+
+if (@test_methods) {
+	my %candidates;
+
+	for my $test_method (@test_methods) {
+		my @words = _camel_words($test_method->[2]);
+
+		$candidates{lcfirst join '', @words[0 .. $_ - 1]} = 1 for 1 .. @words;
+	}
+
+	my %found;
+
+	open my $fh, '-|', 'git', 'grep', '--no-color', '-h', '-o', '-E', '\b_?(' . join('|', sort keys %candidates) . ')\s*\(', '--', '*.java', ':!**/test/**', ':!**/testIntegration/**' or die;
+
+	while (my $match = <$fh>) {
+		$found{$1} = 1 if $match =~ /^_?(\w+)/;
+	}
+
+	for my $test_method (@test_methods) {
+		my ($path, $number, $name) = @$test_method;
+		my @words = _camel_words($name);
+		my $minimum = @words > 1 ? 2 : 1;
+
+		next if grep { $found{lcfirst join '', @words[0 .. $_ - 1]} } $minimum .. @words;
+
+		_report('NAME_WITHOUT_SUBJECT', $path, $number, "test$name: git grep finds no method " . lcfirst($name) . " nor a prefix of it with $minimum or more words");
 	}
 }

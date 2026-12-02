@@ -51,8 +51,8 @@ For a large diff (more than about 15 files), audit the files with the most signa
 A reviewer looks for small oddities that a reader does not see in a long diff, for example a two-element `ArrayUtil.contains(new int[] {...}, ...)`. An LLM that reads 1,500 lines misses these, so a script finds the candidates and you judge each one. Run it first, with the base that you found above:
 
 ```bash
-~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" HEAD | grep -v "^JAVA_BOOLEAN_METHOD_NAME"        # committed branch
-~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" WORKTREE | grep -v "^JAVA_BOOLEAN_METHOD_NAME"    # include uncommitted edits
+~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" HEAD | grep -v -E "^(JAVA_BOOLEAN_METHOD_NAME|NAME_WITHOUT_SUBJECT)"        # committed branch
+~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" WORKTREE | grep -v -E "^(JAVA_BOOLEAN_METHOD_NAME|NAME_WITHOUT_SUBJECT)"    # include uncommitted edits
 ```
 
 Each output line is `CHECK<TAB>file:line<TAB>excerpt`, only for lines that the diff adds, without generated files. The `grep` removes the naming checks, which `custom-pr-reviewer-naming` judges. **Each line must be in the report, as a finding or under Clean with the reason for the dismissal.** A candidate that you drop silently reaches the reviewer.

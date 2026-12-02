@@ -399,3 +399,26 @@ def test_osgi_configuration_and_openapi_files_are_skipped(tmp_path: Path) -> Non
     }
 
     assert scan(tmp_path, files) == [("MESSAGE_WITHOUT_VERB", ".github/workflows/build.yml:1")]
+
+
+def test_name_without_subject(tmp_path: Path) -> None:
+    test_class = (
+        "public class {name}Test {{\n\n"
+        "\tpublic void testGetFooWithBar() {{\n\t}}\n\n"
+        "\tpublic void testEmitDefaultValues() {{\n\t}}\n\n"
+        "\tpublic void testEscape() {{\n\t}}\n\n"
+        "}}\n"
+    )
+
+    assert scan(
+        tmp_path,
+        {
+            "src/Foo.java": 'public class Foo {\n\n\tpublic String getFoo() {\n\t\treturn _escape("");\n\t}\n\n}\n',
+            "src/test/FooTest.java": test_class.format(name="Foo"),
+            "src/test/FooBarTest.java": test_class.format(name="FooBar"),
+        },
+    ) == [
+        ("NAME_WITHOUT_SUBJECT", "src/test/FooBarTest.java:1"),
+        ("NAME_WITHOUT_SUBJECT", "src/test/FooBarTest.java:6"),
+        ("NAME_WITHOUT_SUBJECT", "src/test/FooTest.java:6"),
+    ]

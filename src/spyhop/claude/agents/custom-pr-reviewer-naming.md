@@ -43,7 +43,7 @@ If the diff is empty, the full report is `Nothing to check.`, and you stop. **Sk
 Run the script, and keep only its naming checks:
 
 ```bash
-~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" HEAD | grep -E '^JAVA_BOOLEAN_METHOD_NAME'
+~/.claude/scripts/custom-pr-reviewer/scan.sh "${merge_base}" HEAD | grep -E '^(JAVA_BOOLEAN_METHOD_NAME|NAME_WITHOUT_SUBJECT)'
 ```
 
 Use `WORKTREE` instead of `HEAD` to include uncommitted edits. **Each output line must be in the report, as a finding or under Clean with the reason for the dismissal.**
@@ -51,6 +51,7 @@ Use `WORKTREE` instead of `HEAD` to include uncommitted edits. **Each output lin
 | Check | Cite | What it flags | Default verdict |
 | --- | --- | --- | --- |
 | `JAVA_BOOLEAN_METHOD_NAME` | 102 | a `boolean` method that the diff adds without an `is` or `has` prefix (`getEnabled()`, `_existsPortlet()`, `_containsContent()`). The check skips a method with `@Override` and an OSGi configuration interface (`@Meta.OCD`). | **BLOCK.** → `isEnabled()`, `_hasPortlet()`, `_hasContent()`, and rename each caller. Dismiss only a name that an interface outside the diff, a framework, or a tool imposes. A method that does an action and returns whether it succeeded (`checkOutFile()`) is a candidate too: say which reading applies. |
+| `NAME_WITHOUT_SUBJECT` | 603, 604 | an added test class `<Name>Test` when `git ls-files '**/<Name>.java'` finds no production class, and an added test method `test<Name>` when no production Java file declares or calls `<name>` or a prefix of it with two or more words. | **BLOCK** for a test class (NAM-23). → Rename the test after the class that the test calls, or move the test methods into the test of that class. Dismiss only a scenario suffix after a real class (`ObjectDefinitionLocalServiceDBPartitionTest`): the line gives the longest class that exists. For a test method, apply NAM-20. |
 
 ## Step 3: The name inventory (mandatory)
 
@@ -67,6 +68,7 @@ Most wrong names look correct when you read the diff quickly. Do not judge the n
    - **Destination (Rule 107).** When the value goes into a JSON key, a parameter, or a column with a different name, the name follows the destination.
    - **Acronyms (Rule 101).** `Json`, `Url`, `Uri`, `Api`, `Xml`, `Sql`, `Html` in an identifier that you define are violations, unless the name is the name of an external class (`JsonNode`).
 4. For each **method**, compare the name with what the body does (Rule 105, NAM-05, NAM-06) and with its return type (Rule 102, 111).
+5. For **each name** (class, method, field, constant, local, parameter), run the existence probe of NAM-23, and write the command and the number of hits next to the name.
 
 Put the inventory entries that have a finding in the findings. Put a short count under Clean (`inventory: 14 names, 2 findings`).
 
@@ -92,6 +94,22 @@ Put the inventory entries that have a finding in the findings. Put a short count
 - **[NAM-10] Name a REST exception mapper after the REST Builder DTO, never the Service Builder entity.** A `ProblemMapper` or `ExceptionMapper` uses the API vocabulary: `UtilityPageNameExceptionProblemMapper` maps `LayoutUtilityPageEntryNameException`, and `SiteKeyExceptionProblemMapper` maps `GroupKeyException`. `DuplicateLayoutPageTemplateEntryNameExceptionProblemMapper` is wrong: use the REST Builder DTO name. When one entity is behind several DTOs (`LayoutPageTemplateEntry` is behind `MasterPage`, `DisplayPageTemplate`, and `PageTemplate`), use the name of one DTO, as `DisplayPageTemplateMarkAsDefaultExceptionProblemMapper` does also for master pages. Older mappers with the entity name (`RequiredLayoutPageTemplateEntryExceptionProblemMapper`, `LockedLayoutExceptionProblemMapper`, `RequiredLayoutContentVersionExceptionProblemMapper`) are not a precedent to copy. Flag a new mapper with an entity name as BLOCK. (Sharpens Rule 001.)
 - **[NAM-11] A new util cannot take the unprefixed name when siblings exist.** When many classes already share a base name (`FriendlyURLUtil` is in about 6 places), a new one must have a prefix that groups it.
 - **[NAM-21] A class that extends or wraps a type ends with the full simple name of that type.** `IsolatedAttributesServletRequest extends PersistentHttpServletRequestWrapper` is a violation: the class is an `HttpServletRequest`, so the name is `IsolatedAttributesHttpServletRequest`. Do not drop a word of the type (`Http`), and do not stop at a supertype that the class does not wrap. Read the `extends` and `implements` clauses of each added class, and compare the end of the class name with each type. (Extends Rule 103 to class names.)
+
+### Names that must exist
+
+- **[NAM-23] Each word group of a name that refers to a thing must find that thing in the repository.** A reviewer runs `git ls-files '**<Words>**.java'` and `git grep -w <words>` on the name. A name whose words find only the diff itself names a thing that does not exist.
+
+  **Procedure (mandatory).** For each added name, list the word groups that refer to a class, an entity, a method, a column, or a key. Probe each word group outside the diff:
+  - A class or a domain noun: `git ls-files '**<Words>**.java' '**<Words>**.ts*'`.
+  - A method: `git grep -n -E '\b_?<words>\s*\(' -- '*.java' ':!**/test/**' ':!**/testIntegration/**'`.
+  - A column, a key, or a property: `git grep -n -w '<words>'` in `service.xml`, `*.properties`, `*.xml`, and `*.json`.
+
+  Report it as **BLOCK** when a probe finds only the files of the diff, or only files that the diff adds. Examples of violations:
+  - A class. `DepotResourceActionsTest` tests the `resource-actions/default.xml` of `depot-service`, but no class `DepotResourceActions` exists (https://github.com/brianchandotcom/liferay-portal/pull/187854). → Name the test after the class that reads the file, `ResourceActionsImpl`, or add the test methods to an existing test of that class.
+  - A method. A helper `_getDesignLibraryRoles()` in a class with no `DesignLibraryRole` entity and no `getDesignLibraryRoles` method. → Use the words of the method that it calls.
+  - A variable. `depotResourceActions` for a value of type `ResourceActions`. → `resourceActions` (Rule 103).
+
+  When the subject of a change is not a class (an XML, a properties file, a JSON configuration), never make a class name from the file name or the module name. Use the class that reads the file. A word group that only the diff adds is correct when the diff adds the class or the method of that name too: then write the class or the method under Clean. (Sharpens Rules 103, 107, 603, and 604, and NAM-20.)
 
 ### Domain words
 
