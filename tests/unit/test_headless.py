@@ -715,3 +715,68 @@ async def test_the_daemon_does_not_follow_a_run_while_its_plan_chat_runs(
     [_, replan] = turns(harness)
 
     assert (replan.turn, replan.session_id) == ("replan", plan.session_id)
+
+
+def turn_log(row: StepRun, text: str) -> Path:
+    log = row.output_file.with_suffix(".log")
+
+    log.parent.mkdir(parents=True, exist_ok=True)
+
+    with log.open("a") as file:
+        file.write(text)
+
+    return log
+
+
+async def test_a_turn_whose_log_does_not_change_waits_until_it_changes(tmp_path: Path) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    turn_log(first, '> Bash: {"command": "./gradlew test"}\n')
+    await harness.supervisor.supervise()
+    harness.clock.advance(timedelta(minutes=harness.config.agents.stall_minutes + 1))
+    await harness.supervisor.supervise()
+
+    stalled = harness.run(run.id)
+
+    assert stalled.waiting_reason is WaitingReason.AGENT_STALLED
+    assert stalled.error_message is not None
+    assert "did not change for 61 min" in stalled.error_message
+    assert (
+        commands(harness)
+        .message("LPD-1", "Go on")
+        .message.endswith("when the turn that runs ends.")
+    )
+
+    turn_log(first, "Test 1 en verde.\n")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.RUNNING
+    assert len(turns(harness)) == 1
+
+
+async def test_a_turn_that_repeats_a_call_waits_and_its_stop_gives_a_new_turn(
+    tmp_path: Path,
+) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    turn_log(first, '> Read: {"file_path": "App.java"}\n' * harness.config.agents.loop_calls)
+    await harness.supervisor.supervise()
+
+    stalled = harness.run(run.id)
+
+    assert stalled.waiting_reason is WaitingReason.AGENT_STALLED
+    assert stalled.error_message is not None
+    assert "the same call 8 times in a row: Read" in stalled.error_message
+
+    # The person stops the unit of the turn.
+
+    end_turn(first, None)
+    await harness.supervisor.supervise()
+
+    [_, again] = turns(harness)
+
+    assert again.turn == "continue"
+    assert harness.run(run.id).status is RunStatus.RUNNING
+

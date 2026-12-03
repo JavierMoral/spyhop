@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from spyhop.application.turn_progress import read_progress
+from spyhop.application.turn_progress import read_progress, repeated_call
 
 
 def test_each_summary_reads_what_is_new_and_leaves_a_line_in_progress(tmp_path: Path) -> None:
@@ -37,3 +37,18 @@ def test_each_summary_reads_what_is_new_and_leaves_a_line_in_progress(tmp_path: 
     )
     assert read_progress(log, second.offset).calls == 0
     assert read_progress(tmp_path / "missing.log", 0).calls == 0
+
+
+def test_repeated_call_counts_the_same_last_call_at_the_end_of_the_log(tmp_path: Path) -> None:
+    log = tmp_path / "turn.log"
+    read = '> Read: {"file_path": "App.java"}\n'
+
+    log.write_text('> Bash: {"command": "ls"}\n' + read + "Lo leo otra vez.\n" + read + read)
+
+    assert repeated_call(log) == (3, 'Read: {"file_path": "App.java"}')
+
+    with log.open("a") as file:
+        file.write('> Bash: {"command": "ls"}\n')
+
+    assert repeated_call(log) == (1, 'Bash: {"command": "ls"}')
+    assert repeated_call(tmp_path / "missing.log") == (0, None)

@@ -20,6 +20,9 @@ class WaitingReason(StrEnum):
     PLAN_REVIEW = "plan_review"
     AGENT_QUESTION = "agent_question"
     UNKNOWN_STATE = "unknown_state"
+    # The turn of the agent still runs, but its log did not change for
+    # agents.stall_minutes, or it repeats the same tool call.
+    AGENT_STALLED = "agent_stalled"
     # The checkpoints of the workflow do not all pass on the current HEAD:
     # a verdict is missing, is FAIL, or is for an older HEAD.
     CHECKPOINTS_MISSING = "checkpoints_missing"

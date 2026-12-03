@@ -197,6 +197,11 @@ class AgentSettings(BaseModel):
     # While a turn of an agent runs, the supervisor session gets its progress
     # every this many minutes. 0: no progress messages.
     progress_minutes: float = Field(default=15, ge=0)
+    # A turn whose log does not change for stall_minutes, or whose last
+    # loop_calls tool calls are the same call, waits for a person
+    # (agent_stalled). The run goes on when the log changes. 0: no check.
+    stall_minutes: float = Field(default=60, ge=0)
+    loop_calls: int = Field(default=8, ge=0)
     code_review_timeout_minutes: float = Field(default=120, gt=0)
     # Refuse the first change of each existing file in a session of an agent,
     # until the agent gives its callers and tests (see fact_gate).

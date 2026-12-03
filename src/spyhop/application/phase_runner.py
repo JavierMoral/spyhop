@@ -21,7 +21,7 @@ from spyhop.application.knowledge import KnowledgeWriter
 from spyhop.application.review_ledger import ledger_file, open_findings
 from spyhop.application.run_alerts import RunAlerts
 from spyhop.application.step_runner import log_file
-from spyhop.application.turn_progress import read_progress
+from spyhop.application.turn_progress import read_progress, repeated_call
 from spyhop.application.work_runner import TurnState, WorkRunner
 from spyhop.config.settings import AgentSettings
 from spyhop.domain.clock import Clock, utc_now
@@ -60,6 +60,9 @@ class PhaseRunner:
         # The time and the log offset of the last progress message of each
         # turn. A restart of Spyhop starts again from the start of the turn.
         self._progress: dict[str, tuple[datetime, int]] = {}
+        # The size of the log of each turn that runs, and since when it has
+        # that size.
+        self._log_sizes: dict[str, tuple[int, datetime]] = {}
         self._board = board
         self._plan_review_status = plan_review_status
         self._context = context
@@ -244,6 +247,13 @@ class PhaseRunner:
             return
 
         if state.state == "running":
+            stall = self._stall(state.row) if state.row is not None else None
+
+            if stall is not None:
+                await self._alerts.wait(run, WaitingReason.AGENT_STALLED, stall)
+
+                return
+
             await self._alerts.resume(run)
 
             if state.row is not None:
@@ -258,9 +268,12 @@ class PhaseRunner:
             await self._alerts.wait(
                 run, WaitingReason.UNKNOWN_STATE, f"no turn of {name} in this phase"
             )
-        elif run.restarts < self._agents.max_restarts and run.status is RunStatus.RUNNING:
+        elif run.restarts < self._agents.max_restarts and (
+            run.status is RunStatus.RUNNING or run.waiting_reason is WaitingReason.AGENT_STALLED
+        ):
             # lost, unfinished or resume_failed: one more turn, in the same
-            # session when it still exists.
+            # session when it still exists. A person can stop a stalled turn
+            # to get this turn.
 
             assert state.row is not None
 
@@ -371,6 +384,48 @@ class PhaseRunner:
             await self._board.set_card_status(worktree.orca_worktree_id, self._plan_review_status)
         except SpyhopError as error:
             _log.warning("%s: the card did not move: %s", run.issue_key, error)
+
+    def _stall(self, row: StepRun) -> str | None:
+        """Why the turn that runs looks stalled, or None: its log did not
+        change for agents.stall_minutes, or its last agents.loop_calls tool
+        calls are the same call."""
+
+        log = log_file(row)
+        loop_calls = self._agents.loop_calls
+
+        if loop_calls:
+            count, call = repeated_call(log)
+
+            if count >= loop_calls:
+                return (
+                    f"the agent made the same call {count} times in a row: {call}; "
+                    f"log {log}, unit {row.unit}"
+                )
+
+        if not self._agents.stall_minutes:
+            return None
+
+        try:
+            size = log.stat().st_size
+        except OSError:
+            size = 0
+
+        now = self._now()
+        last_size, since = self._log_sizes.get(row.id, (-1, now))
+
+        if size != last_size:
+            self._log_sizes[row.id] = (size, now)
+
+            return None
+
+        minutes = (now - since).total_seconds() / 60
+
+        if minutes < self._agents.stall_minutes:
+            return None
+
+        return (
+            f"the log of the turn did not change for {int(minutes)} min; log {log}, unit {row.unit}"
+        )
 
     async def _tell_progress(self, run: AutomationRun, row: StepRun) -> None:
         """Tells the supervisor session what a long turn did since the last

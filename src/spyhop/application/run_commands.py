@@ -94,6 +94,7 @@ class RunCommands:
         when = (
             "on the next cycle"
             if run.status is RunStatus.WAITING_FOR_HUMAN
+            and run.waiting_reason is not WaitingReason.AGENT_STALLED
             else "when the turn that runs ends"
         )
 

@@ -68,6 +68,7 @@ session and `spyhop status` tell you the reason:
 | `checkpoints_failed` | Read `CLAUDE-CHECKPOINTS.md` and the reports. Fix the cause, then run `spyhop checkpoints rerun KEY`. |
 | `agent_question` | Give your answer to the supervisor session. |
 | `unknown_state` | Tell the agent to go on in its terminal, or stop the run with `spyhop fail KEY`. |
+| `agent_stalled` | The turn still runs, but its log did not change for `agents.stall_minutes` (60), or the agent made the same tool call `agents.loop_calls` (8) times in a row. Wait: the run goes on when the log changes. Or stop the unit of the turn with `systemctl --user stop UNIT`: the agent gets a new turn while it has restarts left (`agents.max_restarts`). Or stop the run with `spyhop fail KEY`. |
 
 To start a run again, stop it with `spyhop fail KEY`, then run
 `spyhop retry KEY`.
