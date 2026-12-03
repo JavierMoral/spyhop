@@ -49,6 +49,9 @@ class ApplicationSettings(BaseModel):
     # for example @liferay-page-management. The ownership checkpoint makes
     # sure that the fix is in a component of this team.
     team: str | None = None
+    # `spyhop status` marks a wait for a person that is older than this many
+    # days and that nobody snoozed. 0: no mark.
+    old_wait_days: float = Field(default=3, ge=0)
 
 
 class JiraSettings(BaseModel):

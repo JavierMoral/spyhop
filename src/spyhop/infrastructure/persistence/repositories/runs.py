@@ -383,6 +383,11 @@ class RunRepository:
 
         self._command(run_id, "replan", changes)
 
+    def snooze(self, run_id: str, until: datetime) -> None:
+        """Hides the current wait for a person until ``until``."""
+
+        self._command(run_id, "snooze", _to_text(until))
+
     def consume(self, run_id: str, kind: str) -> None:
         """Marks the pending requests of this kind as done."""
 

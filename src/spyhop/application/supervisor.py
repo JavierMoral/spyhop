@@ -17,7 +17,8 @@ cycle after a start of Spyhop continues each run where it was.
 Through RunAlerts, the supervisor session of the worktree, when there is
 one, gets the progress and each reason why the run waits for a person. A
 wait that does not reach the session goes again on the next cycle. When the
-user closes the session, a new one starts at once.
+user closes the session, a new one starts at once. When the snooze of a wait
+ends (`spyhop snooze`), the session gets a reminder.
 """
 
 import logging
@@ -68,6 +69,7 @@ class AgentSupervisor:
         self._runs = runs
         self._worktrees = worktrees
         self._resolver = resolver
+        self._now = now
         self._supervisor_session = supervisor_session
         self._agent_states_dir = agent_states_dir
         self._alerts = RunAlerts(runs, worktrees, supervisor_session)
@@ -94,6 +96,9 @@ class AgentSupervisor:
                 _log.warning("%s: will check again next cycle: %s", run.issue_key, error)
 
     async def _supervise(self, run: AutomationRun) -> None:
+        if run.snoozed_until is not None and run.snoozed_until <= self._now():
+            await self._end_snooze(run)
+
         if self._phases.in_plan_chat(run):
             # A person talks with the plan session: no turn resumes it now.
 
@@ -150,6 +155,22 @@ class AgentSupervisor:
             return
 
         await self._phases.work(run, worktree, workflow)
+
+    async def _end_snooze(self, run: AutomationRun) -> None:
+        """The wait that a person snoozed with `spyhop snooze` comes back."""
+
+        self._runs.consume(run.id, "snooze")
+
+        since = run.status_changed_at.astimezone() if run.status_changed_at else None
+
+        _log.info("%s: the snooze of the wait (%s) ended", run.issue_key, run.waiting_reason)
+
+        await self._alerts.tell(
+            run,
+            f"recordatorio: la run espera a una persona"
+            f"{f' desde {since:%Y-%m-%d %H:%M}' if since else ''} ({run.waiting_reason}: "
+            f"{run.error_message or '-'}); el aplazamiento ha terminado",
+        )
 
     async def _reopen_session(self, run: AutomationRun, worktree: Worktree) -> None:
         """A run in progress keeps a supervisor session: when the user closes

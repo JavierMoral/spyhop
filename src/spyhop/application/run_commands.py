@@ -7,6 +7,7 @@ warning."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 
 from spyhop.domain.enums import RunStatus, WaitingReason, WorktreeStatus
 from spyhop.domain.exceptions import SpyhopError
@@ -166,6 +167,22 @@ class RunCommands:
         self._runs.accept_failed_checks(run.id)
 
         return CommandResult(f"{run.issue_key}: the next phase starts on the next cycle.")
+
+    def snooze(self, issue_key: str, until: datetime) -> CommandResult:
+        """Hides the wait of the run until ``until``. Then the supervisor
+        session gets a reminder. A new wait ends the snooze."""
+
+        [run, *_] = self._active(issue_key)
+
+        if run.status is not RunStatus.WAITING_FOR_HUMAN:
+            raise RunCommandError(f"{run.issue_key} does not wait for a person.")
+
+        self._runs.snooze(run.id, until)
+
+        return CommandResult(
+            f"{run.issue_key}: the wait ({run.waiting_reason}) is snoozed until "
+            f"{until.astimezone():%Y-%m-%d %H:%M}."
+        )
 
     def replan(self, issue_key: str, changes: str) -> CommandResult:
         run = self._in_plan_review(issue_key)

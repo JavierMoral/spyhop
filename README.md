@@ -70,6 +70,12 @@ session and `spyhop status` tell you the reason:
 | `unknown_state` | Tell the agent to go on in its terminal, or stop the run with `spyhop fail KEY`. |
 | `agent_stalled` | The turn still runs, but its log did not change for `agents.stall_minutes` (60), or the agent made the same tool call `agents.loop_calls` (8) times in a row. Wait: the run goes on when the log changes. Or stop the unit of the turn with `systemctl --user stop UNIT`: the agent gets a new turn while it has restarts left (`agents.max_restarts`). Or stop the run with `spyhop fail KEY`. |
 
+To decide later, run `spyhop snooze KEY 2d` (or `4h`, or a date such as
+`2026-12-10`). When the time comes, the supervisor session gets a reminder.
+A new wait of the run ends the snooze. `spyhop status` shows how long each
+run waits, and marks a wait older than `application.old_wait_days` (3) that
+nobody snoozed.
+
 To start a run again, stop it with `spyhop fail KEY`, then run
 `spyhop retry KEY`.
 
@@ -519,6 +525,7 @@ knowledge:
 | `spyhop tell KEY TEXT` | Send a message to the current agent of the run. After a completed run, start a new run where a new implementation agent makes the change. |
 | `spyhop ticket KEY` | Show a JIRA ticket with all its fields and comments. |
 | `spyhop fail KEY` | Stop the active run. The agent and the worktree stay. |
+| `spyhop snooze KEY WHEN` | Decide later: snooze the wait of a run for a time (`30m`, `4h`, `2d`) or until a date. Then the supervisor session gets a reminder. |
 | `spyhop retry KEY` | Start a finished run again, on the same worktree. |
 | `spyhop cleanup KEY` | Remove the worktree of the ticket now. |
 | `spyhop checkpoints rerun KEY [--failed]` | Run the checkpoints again. With `--failed`, run only the failed and stale checkpoints. |

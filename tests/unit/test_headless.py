@@ -8,8 +8,10 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from spyhop.application.plan_chat import chat_lock
-from spyhop.application.run_commands import RunCommands
+from spyhop.application.run_commands import RunCommandError, RunCommands
 from spyhop.application.work_runner import prompt_file
 from spyhop.domain.enums import RunStatus, WaitingReason
 from spyhop.domain.models import AutomationRun, ChecksPhase, CodeReviewPhase, StepRun, Worktree
@@ -780,3 +782,59 @@ async def test_a_turn_that_repeats_a_call_waits_and_its_stop_gives_a_new_turn(
     assert again.turn == "continue"
     assert harness.run(run.id).status is RunStatus.RUNNING
 
+
+async def test_a_snoozed_wait_comes_back_as_a_reminder(tmp_path: Path) -> None:
+    harness = harness_with(tmp_path, "implement", with_supervisor_session=True)
+    run, _ = await started(harness)
+    [first] = turns(harness)
+
+    with pytest.raises(RunCommandError, match="does not wait for a person"):
+        commands(harness).snooze("LPD-1", harness.clock() + timedelta(days=2))
+
+    end_turn(
+        first,
+        {
+            "is_error": False,
+            "structured_output": {
+                "status": "question",
+                "question": "Keep the deprecated method?",
+                "summary": "Stopped",
+            },
+        },
+    )
+    await harness.supervisor.supervise()
+    commands(harness).snooze("LPD-1", harness.clock() + timedelta(days=2))
+
+    assert harness.run(run.id).snoozed_until is not None
+
+    def reminders() -> list[str]:
+        return [text for _, text in harness.orca.prompts if "recordatorio" in text]
+
+    harness.clock.advance(timedelta(days=1))
+    await harness.supervisor.supervise()
+
+    assert reminders() == []
+
+    harness.clock.advance(timedelta(days=1, minutes=1))
+    await harness.supervisor.supervise()
+    await harness.supervisor.supervise()
+
+    [reminder] = reminders()
+
+    assert "(agent_question: Keep the deprecated method?)" in reminder
+    assert harness.run(run.id).snoozed_until is None
+
+
+async def test_a_new_wait_ends_the_snooze(tmp_path: Path) -> None:
+    harness = headless(tmp_path, "implement")
+    run = harness.discover()
+
+    harness.runs.mark_waiting(run.id, WaitingReason.AGENT_QUESTION, "Why?")
+    harness.runs.snooze(run.id, harness.clock() + timedelta(days=2))
+
+    assert harness.run(run.id).snoozed_until is not None
+
+    harness.clock.advance(timedelta(minutes=1))
+    harness.runs.mark_waiting(run.id, WaitingReason.PLAN_REVIEW, "Review the plan")
+
+    assert harness.run(run.id).snoozed_until is None

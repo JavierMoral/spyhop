@@ -222,6 +222,8 @@ class AutomationRun:
     pipeline: tuple[Phase, ...] | None = None
     # Whether the last wait did not reach the supervisor session.
     alert_pending: bool = False
+    # Until when a person snoozed the current wait (`spyhop snooze`).
+    snoozed_until: datetime | None = None
 
 
 @dataclass(frozen=True)

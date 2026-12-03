@@ -7,10 +7,11 @@ import fcntl
 import json
 import logging
 import os
+import re
 import statistics
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -45,9 +46,9 @@ from spyhop.config.paths import (
 )
 from spyhop.daemon import run_daemon
 from spyhop.domain.clock import utc_now
-from spyhop.domain.enums import WaitingReason
+from spyhop.domain.enums import RunStatus, WaitingReason
 from spyhop.domain.exceptions import SpyhopError
-from spyhop.domain.models import AgentExecution
+from spyhop.domain.models import AgentExecution, AutomationRun
 from spyhop.infrastructure.agent_state import AGENT_STATES, pane_key, write_state
 from spyhop.infrastructure.config_guard import guard as config_guard
 from spyhop.infrastructure.fact_gate import GATE_STATES
@@ -157,7 +158,10 @@ def status(
             typer.echo(f"{'':<24}retry of {automation_run.retry_of[:8]}")
 
         if automation_run.waiting_reason:
-            typer.echo(f"{'':<24}waiting: {automation_run.waiting_reason}")
+            typer.echo(
+                f"{'':<24}waiting: {automation_run.waiting_reason}"
+                f"{_wait_age(automation_run, settings.application.old_wait_days)}"
+            )
 
         if automation_run.error_message:
             typer.echo(f"{'':<24}{automation_run.error_message}")
@@ -337,6 +341,51 @@ def _time(milliseconds: float) -> str:
     )
 
 
+def _wait_age(automation_run: AutomationRun, old_wait_days: float) -> str:
+    """Since when a run waits for a person, and whether the wait is old or
+    snoozed."""
+
+    if automation_run.status is not RunStatus.WAITING_FOR_HUMAN or (
+        automation_run.status_changed_at is None
+    ):
+        return ""
+
+    now = utc_now()
+    age = now - automation_run.status_changed_at
+    days, rest = divmod(age, timedelta(days=1))
+    text = f" for {f'{days}d ' if days else ''}{_duration(rest.total_seconds())}"
+
+    if automation_run.snoozed_until is not None and automation_run.snoozed_until > now:
+        return f"{text}, snoozed until {_format(automation_run.snoozed_until)}"
+
+    if old_wait_days and age >= timedelta(days=old_wait_days):
+        return f"{text}  ⚠ OLD WAIT: decide, or run spyhop snooze {automation_run.issue_key}"
+
+    return text
+
+
+_SNOOZE_DURATION = re.compile(r"(\d+)([mhd])")
+
+
+def _until(when: str) -> datetime:
+    """The end of a snooze: a duration such as 30m, 4h or 2d, or a local date
+    and time such as 2026-12-10 or "2026-12-10 09:00"."""
+
+    duration = _SNOOZE_DURATION.fullmatch(when.strip())
+
+    if duration:
+        unit = {"m": "minutes", "h": "hours", "d": "days"}[duration[2]]
+
+        return utc_now() + timedelta(**{unit: int(duration[1])})
+
+    try:
+        until = datetime.fromisoformat(when.strip())
+    except ValueError:
+        raise typer.BadParameter("use 30m, 4h, 2d, 2026-12-10 or '2026-12-10 09:00'") from None
+
+    return until.astimezone() if until.tzinfo is None else until
+
+
 def _tokens(count: float) -> str:
     for limit, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
         if count >= limit:
@@ -362,6 +411,28 @@ def fail(
     unknown_state. The agent and the worktree in Orca are left untouched."""
 
     _finish(lambda: _run_commands(config, dry_run).fail(issue_key, reason))
+
+
+@app.command()
+def snooze(
+    issue_key: Annotated[str, typer.Argument(help="Ticket whose wait is snoozed")],
+    when: Annotated[
+        str, typer.Argument(help="For how long (30m, 4h, 2d), or until when (2026-12-10)")
+    ],
+    config: ConfigOption = None,
+    dry_run: Annotated[
+        bool | None, typer.Option("--dry-run/--no-dry-run", help="Which database to use")
+    ] = None,
+) -> None:
+    """Decide later: snooze the wait of a run that waits for a person.
+
+    `spyhop status` does not mark the wait as old until then. Then the
+    supervisor session gets a reminder. A new wait of the run ends the
+    snooze."""
+
+    until = _until(when)
+
+    _finish(lambda: _run_commands(config, dry_run).snooze(issue_key, until))
 
 
 @app.command()

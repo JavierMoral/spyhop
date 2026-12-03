@@ -11,6 +11,7 @@ application:
   min_free_disk_gb: 20            # no new worktrees below this free space; 0 disables
   dry_run: true                   # only log what would be done
   # team: "@liferay-page-management"  # your team in .github/CODEOWNERS (ownership checkpoint)
+  # old_wait_days: 3              # spyhop status marks a wait for you older than this; 0: never
 
 jira:
   base_url: https://your-site.atlassian.net

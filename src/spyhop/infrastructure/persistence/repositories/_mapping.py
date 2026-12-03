@@ -56,6 +56,7 @@ def _to_run(row: sqlite3.Row) -> AutomationRun:
         approved_at=_to_datetime(row["approved_at"]),
         pipeline=_pipeline_from_json(row["pipeline"]),
         alert_pending=bool(row["alert_pending"]),
+        snoozed_until=_to_datetime(row["snoozed_until"]),
     )
 
 

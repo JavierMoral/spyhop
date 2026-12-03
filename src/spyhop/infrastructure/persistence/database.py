@@ -379,6 +379,30 @@ _MIGRATIONS = [
         PRIMARY KEY (worktree_id, kind, key)
     );
     """,
+    # snooze (payload: until when) hides a wait for a person until a time.
+    # It applies only to the wait that was current when the person asked.
+    """
+    DROP VIEW run_view;
+
+    CREATE VIEW run_view AS
+    SELECT runs.*,
+        (SELECT MAX(created_at) FROM run_commands
+            WHERE run_id = runs.id AND kind = 'approve') AS approved_at,
+        (SELECT payload FROM run_commands
+            WHERE run_id = runs.id AND kind = 'replan' AND consumed_at IS NULL
+            ORDER BY id DESC LIMIT 1) AS plan_changes,
+        (SELECT MAX(created_at) FROM run_commands
+            WHERE run_id = runs.id AND kind = 'checks') AS checks_requested_at,
+        COALESCE((SELECT payload = 'failed' FROM run_commands
+            WHERE run_id = runs.id AND kind = 'checks'
+            ORDER BY id DESC LIMIT 1), 0) AS checks_failed_only,
+        (SELECT payload FROM run_commands
+            WHERE run_id = runs.id AND kind = 'snooze' AND consumed_at IS NULL
+                AND runs.status = 'WAITING_FOR_HUMAN'
+                AND created_at >= COALESCE(runs.status_changed_at, '')
+            ORDER BY id DESC LIMIT 1) AS snoozed_until
+    FROM automation_runs AS runs;
+    """,
 ]
 
 
