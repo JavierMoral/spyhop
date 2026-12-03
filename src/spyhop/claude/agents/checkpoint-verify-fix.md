@@ -6,6 +6,7 @@ tools: Bash, Read, Glob, Grep, StructuredOutput, mcp__plugin_playwright_playwrig
 mode: exclusive
 after: [regressions]
 inputs: [ticket, head]
+outcome: true
 ---
 
 You are the **verify-fix** checkpoint. You run the steps to reproduce of the

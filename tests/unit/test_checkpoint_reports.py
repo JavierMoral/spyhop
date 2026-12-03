@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from spyhop.application.checkpoint_reports import validate
+from spyhop.application.checkpoint_reports import result_schema, validate
 
 HEAD = "a" * 40
 
@@ -177,3 +177,9 @@ def test_a_grade_without_criteria_breaks_the_contract() -> None:
     assert validate(payload("FAIL", finding, outcome="not_met"), HEAD).validation == (
         "outcome not_met needs the criteria"
     )
+
+
+def test_only_a_checkpoint_with_an_outcome_gets_the_outcome_and_the_criteria() -> None:
+    assert {"outcome", "criteria"} <= result_schema(True)["properties"].keys()
+    assert result_schema(False)["properties"].keys() == {"verdict", "head", "commands", "findings"}
+    assert result_schema(False)["additionalProperties"] is False

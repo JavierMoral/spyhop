@@ -50,8 +50,11 @@ CRITERION_STATES = ("met", "partial", "not_met", "unverifiable")
 # checkpoint fail, and the fix round does not change it.
 
 # The JSON object that each checkpoint gives, as `claude --json-schema` takes it.
+# Only a checkpoint with ``outcome: true`` in its frontmatter gets ``outcome``
+# and ``criteria``: see result_schema.
 RESULT_SCHEMA: dict[str, Any] = {
     "type": "object",
+    "additionalProperties": False,
     "required": ["verdict", "head", "commands", "findings"],
     "properties": {
         "verdict": {"enum": ["PASS", "FAIL"]},
@@ -102,6 +105,22 @@ class CheckpointResult:
     verdict: Literal["PASS", "FAIL"]
     validation: str | None
     data: dict[str, Any] | None
+
+
+def result_schema(outcome: bool) -> dict[str, Any]:
+    """The schema of a checkpoint. Without ``outcome``, the schema has no
+    ``outcome`` and no ``criteria``, so the agent cannot give them."""
+
+    if outcome:
+        return RESULT_SCHEMA
+
+    properties = {
+        key: value
+        for key, value in RESULT_SCHEMA["properties"].items()
+        if key not in ("outcome", "criteria")
+    }
+
+    return {**RESULT_SCHEMA, "properties": properties}
 
 
 def read_output(output_file: Path) -> dict[str, Any] | None:

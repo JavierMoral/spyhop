@@ -3,7 +3,8 @@
 A checkpoint is a Claude Code subagent in ``checkpoint-<name>.md``. Its
 frontmatter gives ``mode`` (``read`` or ``exclusive``), ``after``, the
 checkpoints that run before it, and ``inputs``, what its verdict depends on
-(see checkpoint_verdicts). ``after`` only sets the order: a checkpoint that is
+(see checkpoint_verdicts), and ``outcome: true`` when its result gives an
+outcome (see checkpoint_reports). ``after`` only sets the order: a checkpoint that is
 not selected does not run, but the order through it stays. A checkpoint whose
 ``tools`` include a tool of the Playwright plugin of Claude Code needs a
 browser.
@@ -42,6 +43,7 @@ class Checkpoint:
     after: tuple[str, ...]
     inputs: tuple[str, ...] = ("head",)
     browser: bool = False
+    outcome: bool = False
 
 
 @dataclass(frozen=True)
@@ -155,6 +157,11 @@ class CheckpointPlanner:
                 f"{agent_file}: inputs must be a list of different values from {', '.join(INPUTS)}"
             )
 
+        outcome = frontmatter.get("outcome", False)
+
+        if not isinstance(outcome, bool):
+            raise ConfigurationError(f"{agent_file}: outcome must be true or false")
+
         return Checkpoint(
             name,
             cast(Mode, mode),
@@ -162,6 +169,7 @@ class CheckpointPlanner:
             tuple(value for value in INPUTS if value in inputs),
             isinstance(tool_names, list)
             and any(str(tool).startswith(BROWSER_TOOL_PREFIX) for tool in tool_names),
+            outcome,
         )
 
     def _select(

@@ -6,6 +6,7 @@ tools: Bash, Read, Glob, Grep, StructuredOutput, mcp__plugin_playwright_playwrig
 mode: exclusive
 after: [existing-fix, repro-steps]
 inputs: [ticket, base]
+outcome: true
 ---
 
 You are the **reproduce** checkpoint. You run the steps to reproduce of the

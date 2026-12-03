@@ -191,3 +191,20 @@ def test_a_checkpoint_with_a_tool_of_the_playwright_plugin_needs_a_browser(
 
     assert planner.read("ui").browser
     assert not planner.read("security").browser
+
+
+def test_a_checkpoint_gives_an_outcome_only_with_outcome_true(agents_dir: Path) -> None:
+    (agents_dir / "checkpoint-steps.md").write_text(
+        "---\nname: checkpoint-steps\noutcome: true\n---\n"
+    )
+    (agents_dir / "checkpoint-odd.md").write_text(
+        "---\nname: checkpoint-odd\noutcome: yes please\n---\n"
+    )
+
+    planner = CheckpointPlanner(agents_dir)
+
+    assert planner.read("steps").outcome
+    assert not planner.read("security").outcome
+
+    with pytest.raises(ConfigurationError, match="outcome must be true or false"):
+        planner.read("odd")

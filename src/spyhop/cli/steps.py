@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 import typer
 
 from spyhop.application.checkpoint_planner import AGENT_PREFIX, CheckpointPlanner
-from spyhop.application.checkpoint_reports import RESULT_SCHEMA
+from spyhop.application.checkpoint_reports import result_schema
 from spyhop.application.checkpoint_runner import checkpoint_prompt
 from spyhop.application.work_results import WORK_SCHEMA, stream_file
 from spyhop.cli.common import _wake, steps_app
@@ -129,12 +129,12 @@ def _run_checkpoint(
     writes its screenshots and other files to ``browser_dir``, not to the
     worktree."""
 
-    browser = CheckpointPlanner(claude_agents_dir()).read(name).browser
+    checkpoint = CheckpointPlanner(claude_agents_dir()).read(name)
 
     return run_agent(
         f"{AGENT_PREFIX}{name}",
         checkpoint_prompt(name, base, head_sha, root),
-        RESULT_SCHEMA,
+        result_schema(checkpoint.outcome),
         root,
         transcript,
         env={
@@ -142,7 +142,7 @@ def _run_checkpoint(
             "PLAYWRIGHT_MCP_ISOLATED": "true",
             "PLAYWRIGHT_MCP_OUTPUT_DIR": str(browser_dir),
         }
-        if browser
+        if checkpoint.browser
         else None,
     )
 

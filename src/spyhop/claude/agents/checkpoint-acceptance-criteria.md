@@ -6,6 +6,7 @@ tools: Bash, Read, Glob, Grep, StructuredOutput, mcp__plugin_playwright_playwrig
 mode: exclusive
 after: [regressions, mutation]
 inputs: [ticket, head]
+outcome: true
 ---
 
 You are the **acceptance-criteria** checkpoint. You make sure that the code
