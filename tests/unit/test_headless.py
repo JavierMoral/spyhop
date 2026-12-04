@@ -317,6 +317,42 @@ async def test_a_turn_whose_unit_stopped_after_its_result_reads_the_result(
     assert review.name == "code_review"
 
 
+async def test_a_turn_that_starts_again_after_a_reboot_keeps_its_earlier_work(
+    tmp_path: Path,
+) -> None:
+    harness, _, worktree = await implementing(tmp_path, "implement", REVIEW)
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree)
+    first.output_file.unlink()
+
+    # The machine restarts after the work and before the result.
+
+    harness.connection.execute("UPDATE step_runs SET boot_id = 'earlier'")
+    harness.units.inactive.add(str(first.unit))
+    harness.clock.advance(timedelta(minutes=5))
+    await harness.supervisor.supervise()
+
+    end_turn(
+        first,
+        {
+            "is_error": False,
+            "structured_output": {
+                "status": "done",
+                "summary": "Done",
+                "tests": [{"command": TEST, "result": "0"}],
+            },
+        },
+    )
+    await harness.supervisor.supervise()
+
+    [first, review] = turns(harness)
+
+    assert first.outcome == "done"
+    assert review.name == "code_review"
+
+
 async def test_checks_before_the_implementation_start_the_first_turn(tmp_path: Path) -> None:
     harness = headless(tmp_path, {"checks": ["ticket-info"]}, "implement")
     run, _ = await started(harness)

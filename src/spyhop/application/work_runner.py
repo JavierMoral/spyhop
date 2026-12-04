@@ -228,7 +228,12 @@ class WorkRunner:
         written = PLAN_FILE if row.name == "plan" else RESULT_FILE
         file = worktree.path / written
 
-        if not file.is_file() or file.stat().st_mtime < row.started_at.timestamp():
+        # The turn starts when Spyhop writes its prompt: a unit that starts
+        # again after a restart of the machine moves started_at.
+
+        started = prompt_file(row).stat().st_mtime
+
+        if not file.is_file() or file.stat().st_mtime < started:
             return f"{written} was not written in this turn"
 
         if row.name == "plan":

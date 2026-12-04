@@ -24,8 +24,9 @@ def run_agent(
     ``env`` adds to its environment.
     Returns the exit code of claude and its last result event, which holds
     the JSON object of ``schema``: background subagents can give an earlier
-    result event before the end. With ``transcript``, writes each event of
-    the stream to that file."""
+    result event before the end. With ``transcript``, appends each event of
+    the stream to that file, so a step that starts again keeps the events of
+    its earlier start."""
 
     command = [
         "claude",
@@ -57,7 +58,7 @@ def run_agent(
 
     assert process.stdout is not None
 
-    with transcript.open("w") if transcript else nullcontext() as log:
+    with transcript.open("a") if transcript else nullcontext() as log:
         for line in process.stdout:
             if log is not None:
                 log.write(line)

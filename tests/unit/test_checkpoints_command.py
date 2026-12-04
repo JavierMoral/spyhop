@@ -690,6 +690,21 @@ def test_exec_resumes_a_first_turn_whose_session_exists(
     assert "--session-id" not in calls.read_text()
 
 
+def test_exec_keeps_the_stream_of_an_earlier_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_claude(tmp_path / "bin", monkeypatch)
+    stream = tmp_path / "results" / "row.stream.jsonl"
+
+    stream.parent.mkdir(parents=True)
+    stream.write_text('{"type": "earlier"}\n')
+
+    CliRunner().invoke(app, work_arguments(tmp_path))
+
+    assert stream.read_text().startswith('{"type": "earlier"}\n')
+    assert len(stream.read_text().splitlines()) > 1
+
+
 def test_exec_needs_the_inputs_of_its_kind(tmp_path: Path) -> None:
     check = CliRunner().invoke(
         app, ["steps", "exec", "security", "--root", ".", "--output", "o.json"]
