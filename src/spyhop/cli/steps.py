@@ -10,9 +10,10 @@ import typer
 from spyhop.application.checkpoint_planner import AGENT_PREFIX, CheckpointPlanner
 from spyhop.application.checkpoint_reports import result_schema
 from spyhop.application.checkpoint_runner import checkpoint_prompt
+from spyhop.application.executions import transcripts_dir
 from spyhop.application.work_results import WORK_SCHEMA, stream_file
 from spyhop.cli.common import _wake, steps_app
-from spyhop.config.paths import claude_agents_dir
+from spyhop.config.paths import claude_agents_dir, claude_dir
 from spyhop.infrastructure.claude_cli import run_agent
 
 
@@ -80,6 +81,13 @@ def steps_exec(
                 )
             else:
                 assert session is not None and prompt_file is not None
+
+                # A turn that a restart of the machine stopped starts again,
+                # and its session already exists.
+
+                resume = (
+                    resume or (transcripts_dir(claude_dir(), root) / f"{session}.jsonl").is_file()
+                )
 
                 typer.echo(f"Step {name} ({'resume' if resume else 'start'} {session}) in {root}")
 

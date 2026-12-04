@@ -11,7 +11,7 @@ import yaml
 from typer.testing import CliRunner
 
 from spyhop.application.checkpoint_runner import checkpoint_prompt
-from spyhop.application.executions import period_of
+from spyhop.application.executions import period_of, transcripts_dir
 from spyhop.application.plan_chat import chat_lock, chat_runs
 from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.cli import app
@@ -669,6 +669,22 @@ def test_exec_resumes_the_session_of_a_later_turn(
     calls = fake_claude(tmp_path / "bin", monkeypatch)
 
     CliRunner().invoke(app, work_arguments(tmp_path, "--resume"))
+
+    assert "--resume s-1 " in calls.read_text()
+    assert "--session-id" not in calls.read_text()
+
+
+def test_exec_resumes_a_first_turn_whose_session_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = fake_claude(tmp_path / "bin", monkeypatch)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    transcripts = transcripts_dir(tmp_path / "claude", tmp_path)
+
+    transcripts.mkdir(parents=True)
+    (transcripts / "s-1.jsonl").write_text("{}\n")
+
+    CliRunner().invoke(app, work_arguments(tmp_path))
 
     assert "--resume s-1 " in calls.read_text()
     assert "--session-id" not in calls.read_text()
