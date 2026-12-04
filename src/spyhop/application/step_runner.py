@@ -108,7 +108,7 @@ class StepRunner:
             if row.output_file.is_file():
                 return Poll("result")
 
-            if row.boot_id != boot_id():
+            if row.boot_id is not None and row.boot_id != boot_id():
                 _log.info("%s: the unit stopped in an earlier boot; it starts again", row.name)
 
                 return Poll("unstarted")
