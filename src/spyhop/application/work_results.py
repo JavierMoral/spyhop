@@ -10,6 +10,7 @@ compares them with the Bash calls in the stream of the turn, which
 """
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -27,7 +28,13 @@ WORK_SCHEMA: dict[str, Any] = {
             "items": {
                 "type": "object",
                 "required": ["command", "result"],
-                "properties": {"command": {"type": "string"}, "result": {"type": "string"}},
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "The exact text of the Bash call, without notes.",
+                    },
+                    "result": {"type": "string"},
+                },
             },
         },
     },
@@ -85,7 +92,8 @@ def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
     """The commands of ``tests`` that no Bash call in ``stream`` contains.
 
     A leading ``cd <dir> &&`` does not count: the agent can run the same
-    command in a loop over directories or from another working directory."""
+    command in a loop over directories or from another working directory.
+    A note in parentheses at the end of a command does not count either."""
 
     commands = [
         _words(str((call.get("input") or {}).get("command") or ""))
@@ -101,7 +109,7 @@ def _words(command: str) -> str:
 
 
 def _without_cd(command: str) -> str:
-    parts = [part.strip() for part in _words(command).split("&&")]
+    parts = [part.strip() for part in re.sub(r"\s+\([^()&;|]*\)$", "", _words(command)).split("&&")]
 
     while len(parts) > 1 and parts[0].startswith("cd "):
         parts.pop(0)

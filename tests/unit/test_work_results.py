@@ -102,3 +102,19 @@ def test_a_test_command_counts_as_run_without_its_leading_cd(tmp_path: Path) -> 
     assert unrun_tests(("cd x/a && ../../gradlew check",), stream) == [
         "cd x/a && ../../gradlew check"
     ]
+
+
+def test_a_test_command_counts_as_run_without_a_final_note(tmp_path: Path) -> None:
+    stream = tmp_path / "row.stream.jsonl"
+    call = {
+        "type": "tool_use",
+        "name": "Bash",
+        "input": {"command": "cd a && ./gradlew test | tail"},
+    }
+    stream.write_text(json.dumps({"type": "assistant", "message": {"content": [call]}}))
+
+    assert unrun_tests(("cd a && ./gradlew test (before the fix)",), stream) == []
+    assert unrun_tests(("./gradlew test (a) (b)",), stream) == ["./gradlew test (a) (b)"]
+    assert unrun_tests(("./gradlew check && (cd b && ./gradlew test)",), stream) == [
+        "./gradlew check && (cd b && ./gradlew test)"
+    ]
