@@ -236,13 +236,16 @@ class StepRunRepository:
 
         return {row["name"]: _to_step_run(row) for row in rows}
 
-    def set_unit(self, checkpoint_run_id: str, unit: str, started_at: datetime) -> None:
+    def set_unit(
+        self, checkpoint_run_id: str, unit: str, started_at: datetime, boot_id: str
+    ) -> None:
         """The timeout of the checkpoint counts from ``started_at``, the start
-        of its unit."""
+        of its unit. ``boot_id`` is the boot of the machine in which the unit
+        started."""
 
         self._connection.execute(
-            "UPDATE step_runs SET unit = ?, started_at = ? WHERE id = ?",
-            (unit, _to_text(started_at), checkpoint_run_id),
+            "UPDATE step_runs SET unit = ?, started_at = ?, boot_id = ? WHERE id = ?",
+            (unit, _to_text(started_at), boot_id, checkpoint_run_id),
         )
 
     def finish(self, checkpoint_run_id: str, verdict: str, detail: str | None) -> None:

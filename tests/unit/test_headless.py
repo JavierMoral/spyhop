@@ -267,6 +267,56 @@ async def test_a_turn_whose_unit_did_not_start_starts_it_again(tmp_path: Path) -
     assert len([unit for unit in harness.units.started if unit["unit"].endswith(first.id)]) == 2
 
 
+async def test_a_turn_whose_unit_stopped_in_an_earlier_boot_starts_it_again(
+    tmp_path: Path,
+) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    harness.connection.execute("UPDATE step_runs SET boot_id = 'earlier'")
+    harness.units.inactive.add(str(first.unit))
+    await harness.supervisor.supervise()
+
+    [again] = turns(harness)
+
+    assert again.status == "RUNNING" and again.boot_id != "earlier"
+    assert len([unit for unit in harness.units.started if unit["unit"] == first.unit]) == 2
+    assert harness.run(run.id).restarts == 0
+
+
+async def test_a_turn_whose_unit_stopped_without_a_result_continues_at_once(
+    tmp_path: Path,
+) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    harness.units.inactive.add(str(first.unit))
+    await harness.supervisor.supervise()
+
+    [first, again] = turns(harness)
+
+    assert (first.outcome, first.detail) == ("lost", "the unit stopped without a result")
+    assert again.turn == "continue"
+    assert harness.run(run.id).restarts == 1
+
+
+async def test_a_turn_whose_unit_stopped_after_its_result_reads_the_result(
+    tmp_path: Path,
+) -> None:
+    harness, _, worktree = await implementing(tmp_path, "implement", REVIEW)
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree)
+    harness.units.inactive.add(str(first.unit))
+    await harness.supervisor.supervise()
+
+    [first, review] = turns(harness)
+
+    assert first.outcome == "done"
+    assert review.name == "code_review"
+
+
 async def test_checks_before_the_implementation_start_the_first_turn(tmp_path: Path) -> None:
     harness = headless(tmp_path, {"checks": ["ticket-info"]}, "implement")
     run, _ = await started(harness)

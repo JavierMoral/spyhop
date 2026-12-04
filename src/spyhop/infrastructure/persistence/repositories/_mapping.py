@@ -143,6 +143,7 @@ def _to_step_run(row: sqlite3.Row) -> StepRun:
         session_id=row["session_id"],
         turn=row["turn"],
         outcome=row["outcome"],
+        boot_id=row["boot_id"],
     )
 
 

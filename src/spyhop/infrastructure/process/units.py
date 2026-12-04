@@ -62,6 +62,14 @@ class SystemdUnits:
                 f"systemctl stop {pattern}: {result.stderr.strip() or result.exit_code}"
             )
 
+    async def is_active(self, unit: str) -> bool:
+        """Whether the unit runs. A unit that stopped, or that a restart of
+        the machine removed, is not loaded and does not run."""
+
+        result = await self._run(["systemctl", "--user", "is-active", "--quiet", unit])
+
+        return result.exit_code == 0
+
     async def _run(self, args: Sequence[str]) -> CommandResult:
         try:
             return await self._runner.run(args, TIME_LIMIT)

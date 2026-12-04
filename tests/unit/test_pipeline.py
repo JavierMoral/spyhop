@@ -539,6 +539,26 @@ async def test_a_checkpoint_whose_unit_did_not_start_starts_again(tmp_path: Path
     assert len(running(harness, run)) == 1
 
 
+async def test_a_checkpoint_whose_unit_stopped_in_an_earlier_boot_starts_again(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+
+    [row] = running(harness, run)
+    harness.connection.execute("UPDATE step_runs SET boot_id = 'earlier'")
+    harness.units.inactive.add(str(row.unit))
+    await harness.supervisor.supervise()
+
+    first, second = harness.units.started
+    [restarted] = running(harness, run)
+
+    assert first == second
+    assert restarted.id == row.id and restarted.boot_id != "earlier"
+
+
 async def test_a_check_without_a_result_in_time_is_a_fail_after_its_unit_stops(
     tmp_path: Path,
 ) -> None:

@@ -85,6 +85,14 @@ async def test_stop_of_a_unit_that_is_not_loaded_is_not_an_error() -> None:
     assert runner.calls == [["systemctl", "--user", "stop", "spyhop-checkpoint-r-*"]]
 
 
+async def test_is_active_asks_systemd_about_the_unit() -> None:
+    runner = FakeRunner(OK, CommandResult(4, "", ""))
+
+    assert await SystemdUnits(runner).is_active("u") is True
+    assert await SystemdUnits(runner).is_active("u") is False
+    assert runner.calls[0] == ["systemctl", "--user", "is-active", "--quiet", "u"]
+
+
 async def test_stop_that_fails_raises() -> None:
     runner = FakeRunner(CommandResult(1, "", "Access denied"))
 

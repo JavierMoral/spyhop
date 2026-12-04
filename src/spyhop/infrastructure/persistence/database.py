@@ -403,6 +403,11 @@ _MIGRATIONS = [
             ORDER BY id DESC LIMIT 1) AS snoozed_until
     FROM automation_runs AS runs;
     """,
+    # The boot of the machine in which the unit of a step started: a unit of
+    # an earlier boot that stopped without a result starts again.
+    """
+    ALTER TABLE step_runs ADD COLUMN boot_id TEXT;
+    """,
 ]
 
 

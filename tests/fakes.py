@@ -131,15 +131,20 @@ class FakeUnits:
         self.started: list[dict[str, Any]] = []
         self.start_errors: list[Exception] = []
         self.stopped: list[str] = []
+        self.inactive: set[str] = set()
 
     async def start(self, unit: str, command: Sequence[str], cwd: Path, log: Path) -> None:
         self.started.append({"unit": unit, "command": list(command), "cwd": cwd, "log": log})
+        self.inactive.discard(unit)
 
         if self.start_errors:
             raise self.start_errors.pop(0)
 
     async def stop(self, pattern: str) -> None:
         self.stopped.append(pattern)
+
+    async def is_active(self, unit: str) -> bool:
+        return unit not in self.inactive
 
 
 class FakeOrca:

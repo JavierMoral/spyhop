@@ -320,6 +320,8 @@ class StepRun:
     session_id: str | None = None
     turn: str | None = None
     outcome: str | None = None
+    # The boot of the machine in which the unit started.
+    boot_id: str | None = None
 
 
 @dataclass(frozen=True)

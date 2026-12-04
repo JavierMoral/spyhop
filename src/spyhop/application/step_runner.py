@@ -5,6 +5,11 @@ Each step is a row that Spyhop stores before its unit starts. The unit runs
 of the row, and its steps to a log file next to it. The unit has a fixed
 name, and its command does nothing when another one runs for the same row
 or its result exists, so a step never runs twice.
+
+A unit that stops without a result does not wait for the timeout. When the
+unit started in an earlier boot of the machine, a restart of the machine
+stopped it, and the unit starts again. Otherwise the step ends without a
+result.
 """
 
 import fcntl
@@ -25,6 +30,8 @@ _log = logging.getLogger(__name__)
 
 UNIT_PREFIX = "spyhop-checkpoint-"
 
+BOOT_ID_FILE = Path("/proc/sys/kernel/random/boot_id")
+
 
 def unit_pattern(run_id: str) -> str:
     """The units of the steps of a run."""
@@ -36,11 +43,18 @@ def log_file(row: StepRun) -> Path:
     return row.output_file.with_suffix(".log")
 
 
+def boot_id() -> str:
+    """The id of the current boot of the machine."""
+
+    return BOOT_ID_FILE.read_text().strip()
+
+
 @dataclass(frozen=True)
 class Poll:
     """``result``: the output file exists. ``unstarted``: Spyhop stopped
-    between the row and the start of its unit. ``timeout``: no result in
-    time, and the process stopped. ``blocked``: no result in time, and the
+    between the row and the start of its unit, or a restart of the machine
+    stopped the unit. ``timeout``: no result in time, or the unit stopped
+    without a result, and the process stopped. ``blocked``: no result in time, and the
     process still runs; see ``message``. ``running``: none of these."""
 
     state: Literal["result", "unstarted", "timeout", "blocked", "running"]
@@ -73,7 +87,7 @@ class StepRunner:
             unit, [str(self._spyhop), "steps", "exec", *arguments], cwd, log_file(row)
         )
 
-        self._rows.set_unit(row.id, unit, self._now())
+        self._rows.set_unit(row.id, unit, self._now(), boot_id())
 
     async def poll(self, row: StepRun, limit: timedelta | None = None) -> Poll:
         """The state of a row that runs. Stops the unit of a row without a
@@ -87,6 +101,19 @@ class StepRunner:
 
         if row.unit is None:
             return Poll("unstarted")
+
+        if not await self._is_active(row.unit) and not _still_runs(row.output_file):
+            # The unit can write its result just before it stops.
+
+            if row.output_file.is_file():
+                return Poll("result")
+
+            if row.boot_id != boot_id():
+                _log.info("%s: the unit stopped in an earlier boot; it starts again", row.name)
+
+                return Poll("unstarted")
+
+            return Poll("timeout", "the unit stopped without a result")
 
         if self._now() - row.started_at <= timeout:
             return Poll("running")
@@ -105,6 +132,17 @@ class StepRunner:
             )
 
         return Poll("timeout", f"no result after {timeout}")
+
+    async def _is_active(self, unit: str) -> bool:
+        """Whether the unit runs. When systemd does not answer, the unit
+        counts as running, and the timeout applies."""
+
+        try:
+            return await self._units.is_active(unit)
+        except UnitError as error:
+            _log.warning("%s: %s", unit, error)
+
+            return True
 
 
 def _still_runs(output_file: Path) -> bool:
