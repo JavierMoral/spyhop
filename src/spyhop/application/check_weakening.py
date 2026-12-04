@@ -1,8 +1,9 @@
 """Finds the changes of the fix rounds that make the checks less strict: a
 change of a file that configures the checks, fewer assertions in a test
-file, and a test that the change disables. The checkpoints compare the
-branch with its base, so they do not see a test that the branch adds and a
-fix round then weakens."""
+file, and a test that the change disables. Assertions count over all the
+test files together, so a test that moves to another file weakens nothing.
+The checkpoints compare the branch with its base, so they do not see a test
+that the branch adds and a fix round then weakens."""
 
 import re
 from collections import Counter
@@ -60,12 +61,14 @@ def weakenings(patch: str) -> list[str]:
             if sign == "+" and _DISABLED.search(text) and path not in disabled:
                 disabled.append(path)
 
+    fewer = sum(removed.values()) > sum(added.values())
+
     return (
         [f"changes {path}, which configures the checks" for path in check_files]
         + [
             f"removes {removed[path] - added[path]} assertions from {path}"
             for path in removed
-            if removed[path] > added[path]
+            if fewer and removed[path] > added[path]
         ]
         + [f"disables a test in {path}" for path in disabled]
     )

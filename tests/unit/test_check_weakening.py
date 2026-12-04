@@ -45,6 +45,27 @@ def test_a_patch_that_keeps_the_assertions_weakens_nothing() -> None:
     assert weakenings(patch) == []
 
 
+def test_assertions_that_move_to_another_test_file_weaken_nothing() -> None:
+    patch = """\
+diff --git a/modules/foo/src/test/java/FooTest.java b/modules/foo/src/test/java/FooTest.java
+deleted file mode 100644
+--- a/modules/foo/src/test/java/FooTest.java
++++ /dev/null
+@@ -1,2 +0,0 @@
+-\t\tAssert.assertEquals(2, items.size());
+-\t\tAssert.assertEquals("b", items.get(1));
+diff --git a/modules/foo/src/test/java/FooImplTest.java b/modules/foo/src/test/java/FooImplTest.java
+new file mode 100644
+--- /dev/null
++++ b/modules/foo/src/test/java/FooImplTest.java
+@@ -0,0 +1,2 @@
++\t\tAssert.assertEquals(2, items.size());
++\t\tAssert.assertEquals("b", items.get(1));
+"""
+
+    assert weakenings(patch) == []
+
+
 def test_the_test_files() -> None:
     assert is_test_file("modules/foo/src/testIntegration/java/FooTest.java")
     assert is_test_file("modules/foo-test/src/main/java/Helper.java")
