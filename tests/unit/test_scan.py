@@ -413,7 +413,10 @@ def test_name_without_subject(tmp_path: Path) -> None:
     assert scan(
         tmp_path,
         {
-            "src/Foo.java": 'public class Foo {\n\n\tpublic String getFoo() {\n\t\treturn _escape("");\n\t}\n\n}\n',
+            "src/Foo.java": (
+                'public class Foo {\n\n\tpublic String getFoo() {\n\t\treturn _escape("");\n'
+                "\t}\n\n}\n"
+            ),
             "src/test/FooTest.java": test_class.format(name="Foo"),
             "src/test/FooBarTest.java": test_class.format(name="FooBar"),
         },
