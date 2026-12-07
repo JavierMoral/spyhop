@@ -7,7 +7,7 @@ import pytest
 
 from spyhop.domain.exceptions import UnitError
 from spyhop.infrastructure.process.command_runner import CommandResult
-from spyhop.infrastructure.process.units import SystemdUnits
+from spyhop.infrastructure.process.units import PASSED_VARIABLES, SystemdUnits
 
 
 class FakeRunner:
@@ -31,7 +31,12 @@ class FakeRunner:
 OK = CommandResult(0, "", "")
 
 
-async def test_start_runs_the_command_in_its_own_unit_with_a_log(tmp_path: Path) -> None:
+async def test_start_runs_the_command_in_its_own_unit_with_a_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in PASSED_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
     runner = FakeRunner(OK)
     log = tmp_path / "results" / "row.log"
 
@@ -53,6 +58,29 @@ async def test_start_runs_the_command_in_its_own_unit_with_a_log(tmp_path: Path)
         ]
     ]
     assert log.parent.is_dir()
+
+
+async def test_a_unit_gets_the_configuration_and_the_state_of_spyhop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in PASSED_VARIABLES:
+        monkeypatch.delenv(name, raising=False)
+
+    monkeypatch.setenv("SPYHOP_CONFIG", "/world/config.yaml")
+    monkeypatch.setenv("XDG_STATE_HOME", "/world/state")
+    runner = FakeRunner(OK)
+
+    await SystemdUnits(runner).start("u", ["spyhop", "x"], tmp_path, tmp_path / "u.log")
+
+    [call] = runner.calls
+
+    # Only the names: systemd-run copies the values, so they are not in the
+    # command line.
+    assert [arg for arg in call if arg.startswith("--setenv")] == [
+        "--setenv=SPYHOP_CONFIG",
+        "--setenv=XDG_STATE_HOME",
+    ]
+    assert call.index("--setenv=XDG_STATE_HOME") < call.index("--")
 
 
 async def test_a_second_start_of_a_loaded_unit_is_not_an_error(tmp_path: Path) -> None:

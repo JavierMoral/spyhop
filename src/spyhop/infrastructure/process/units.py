@@ -5,6 +5,7 @@ service does not stop it. Its output goes to a log file. The unit name is
 fixed by the caller, so a second start of the same unit does nothing.
 """
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,6 +22,14 @@ TIME_LIMIT = 30
 # systemctl stop: the unit is not loaded.
 
 NOT_LOADED = 5
+
+# The variables that choose the configuration and the state of Spyhop. A unit
+# gets them from the process that starts it, so the `spyhop` commands and
+# hooks in the unit use the same configuration and state. systemd otherwise
+# starts the unit with the environment of the user manager. XDG_CONFIG_HOME
+# stays out: git and gh read their configuration from it.
+
+PASSED_VARIABLES = ("SPYHOP_CONFIG", "XDG_STATE_HOME")
 
 
 class SystemdUnits:
@@ -43,6 +52,8 @@ class SystemdUnits:
                 f"--working-directory={cwd}",
                 f"--property=StandardOutput=append:{log}",
                 f"--property=StandardError=append:{log}",
+                # A name without a value copies the value of this process.
+                *(f"--setenv={name}" for name in PASSED_VARIABLES if name in os.environ),
                 "--",
                 *command,
             ]
