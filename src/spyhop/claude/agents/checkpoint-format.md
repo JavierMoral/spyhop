@@ -50,6 +50,9 @@ Spyhop gives you:
    not a missing check. If the formatter fails because of a
    rule violation that it cannot fix, record the file, the line, and the
    message as a finding.
+   Only the files of step 2 can give a finding. A violation in another file,
+   for example a `TEST-*.xml` test report that git ignores, is not a
+   finding and does not make a FAIL. Write it only in `commands`.
 4. Run `git status --porcelain` and `git diff`. Each change is a finding: the
    formatter changed a file that the commits left without the correct format.
 5. Restore the worktree, also when step 3 stops with an error:
@@ -63,7 +66,7 @@ Spyhop gives you:
 ## Verdict
 
 - `PASS`: the formatter ran on each module, changed nothing, and reported no
-  violation, and the worktree is restored.
+  violation in a file of step 2, and the worktree is restored.
 - `FAIL`: any other result.
 
 A module that you did not format is not a pass. A module that the Ant run
