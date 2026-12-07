@@ -654,3 +654,6 @@ uv run python -m verify cleanup --all
 The ledger shows what the runs left behind: processes, pushes, worktrees,
 units, JIRA writes, and changes to the real state of Spyhop. See
 [`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md).
+
+The terms of Spyhop are in [`GLOSSARY.md`](GLOSSARY.md), and its decisions
+are in [`docs/adr/`](docs/adr/).
