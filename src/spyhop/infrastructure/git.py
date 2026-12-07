@@ -11,8 +11,12 @@ from pathlib import Path
 _TIMEOUT = 30
 
 # A fetch of one branch of a large repository takes longer than a local
-# command.
-_FETCH_TIMEOUT = 120
+# command. The launch of the runs waits for it, so it stays short.
+_FETCH_TIMEOUT = 60
+
+# A fast-forward over many commits checks out many files. A stop in the
+# middle leaves the worktree half updated, so the limit is long.
+_MERGE_TIMEOUT = 600
 
 # The test directories and modules, which code_changes leaves out.
 _NOT_TESTS = (
@@ -78,52 +82,76 @@ def refresh_branch(worktree: Path, branch: str) -> str:
         return "not refreshed from origin: the worktree has uncommitted changes"
 
     remote = f"origin/{branch}"
+    failure = _run(
+        worktree,
+        _FETCH_TIMEOUT,
+        "fetch",
+        "--quiet",
+        "origin",
+        f"+refs/heads/{branch}:refs/remotes/{remote}",
+    )
 
-    try:
-        fetched = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(worktree),
-                "fetch",
-                "--quiet",
-                "origin",
-                f"+refs/heads/{branch}:refs/remotes/{remote}",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=_FETCH_TIMEOUT,
-            check=False,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        return f"not refreshed from origin: the fetch failed: {error}"
+    if failure is not None:
+        return f"not refreshed from origin: the fetch failed: {failure}"
 
-    if fetched.returncode != 0:
-        reason = fetched.stderr.strip().splitlines()[-1:] or [f"exit {fetched.returncode}"]
+    counts = (
+        _git(worktree, "rev-list", "--left-right", "--count", f"HEAD...{remote}") or ""
+    ).split()
 
-        return f"not refreshed from origin: the fetch failed: {reason[0]}"
-
-    counts = _git(worktree, "rev-list", "--left-right", "--count", f"HEAD...{remote}")
-
-    if counts is None:
+    if len(counts) != 2 or not all(count.isdigit() for count in counts):
         return f"not refreshed from origin: cannot compare {branch} with {remote}"
 
-    ahead, behind = (int(count) for count in counts.split())
+    ahead, behind = int(counts[0]), int(counts[1])
 
-    if behind == 0:
-        return f"{branch} is up to date with {remote}"
-
-    if ahead > 0:
+    if ahead > 0 and behind > 0:
         return (
             f"not refreshed from origin: {branch} has {ahead} commits that {remote} "
             f"does not have, and {remote} has {behind} that {branch} does not have"
         )
 
-    if _output(worktree, "merge", "--ff-only", "--quiet", remote) is None:
-        return f"not refreshed from origin: the fast-forward to {remote} failed"
+    if ahead > 0:
+        return f"{branch} has {ahead} commits that {remote} does not have"
+
+    if behind == 0:
+        return f"{branch} is up to date with {remote}"
+
+    failure = _run(worktree, _MERGE_TIMEOUT, "merge", "--ff-only", "--quiet", remote)
+
+    if failure is not None:
+        return (
+            f"not refreshed from origin: the fast-forward to {remote} failed, so check "
+            f"the worktree: {failure}"
+        )
 
     return f"fast-forwarded {branch} by {behind} commits to {remote}"
+
+
+def _run(worktree: Path, timeout: float, *arguments: str) -> str | None:
+    """Runs a Git command that changes the repository. Returns None when it
+    succeeds, or the reason of its failure. Git asks for no credentials."""
+
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(worktree), *arguments],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except subprocess.TimeoutExpired:
+        return f"git {arguments[0]} did not finish in {timeout:g} seconds"
+    except OSError as error:
+        return str(error)
+
+    if completed.returncode == 0:
+        return None
+
+    # The first line gives the error, and the lines after it give hints.
+
+    lines = completed.stderr.strip().splitlines()
+
+    return lines[0] if lines else f"git {arguments[0]} exited with {completed.returncode}"
 
 
 def head(worktree: Path) -> str | None:
