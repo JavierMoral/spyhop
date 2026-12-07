@@ -44,5 +44,5 @@ El worktree es {{ root }}: trabaja solo en él. No hagas push.
 {% if planning -%}
 No modifiques código. Termina el turno con la salida estructurada: status done y un resumen del plan cuando CLAUDE-PLAN.md esté escrito; o status question con la pregunta, cuando necesites que una persona decida algo antes de seguir.
 {%- else -%}
-Termina el turno con la salida estructurada: status done y un resumen cuando el trabajo esté hecho, con los commits hechos y CLAUDE-RESULT.md escrito, y en tests cada comando de test que has ejecutado en este turno, con su resultado: en command, el texto exacto de la llamada Bash, sin notas; las notas van en result; o status question con la pregunta, cuando necesites que una persona decida algo antes de seguir.
+Termina el turno con la salida estructurada: status done y un resumen cuando el trabajo esté hecho, con los commits hechos y CLAUDE-RESULT.md escrito de nuevo en este turno con el estado final, y en tests cada comando de test que has ejecutado en este turno, con su resultado: en command, el texto exacto de la llamada Bash, sin notas; las notas van en result; o status question con la pregunta, cuando necesites que una persona decida algo antes de seguir.
 {%- endif %}

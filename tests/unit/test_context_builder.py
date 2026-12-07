@@ -253,3 +253,16 @@ def test_the_task_names_the_team_of_the_person(tmp_path: Path) -> None:
     assert "El equipo de la persona es `@liferay-page-management`" in team.render_task(
         ticket(), workflow()
     )
+
+
+@pytest.mark.parametrize(
+    "turn", ["full", "implement", "change", "code_review", "answer", "message", "continue"]
+)
+def test_each_turn_of_the_agent_asks_for_the_result_of_this_turn(tmp_path: Path, turn: str) -> None:
+    """Spyhop accepts a turn only when the turn writes CLAUDE-RESULT.md. A
+    turn that only finishes the work of an earlier turn must write it again,
+    for example with the tests that it ran."""
+
+    prompt = builder(tmp_path).turn_prompt("LPD-1", turn, Path("/wt"), changes="x")
+
+    assert "CLAUDE-RESULT.md escrito de nuevo en este turno con el estado final" in prompt
