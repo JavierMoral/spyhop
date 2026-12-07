@@ -120,6 +120,12 @@ async def test_next_run_of_the_ticket_reuses_its_worktree(harness: Harness) -> N
     assert harness.orca.created == ["LPD-1"]
     assert len(harness.units.started) == 2
 
+    worktree = harness.worktrees.find_current("LPD-1")
+
+    # Only the worktree that the second run uses again is refreshed.
+    assert worktree is not None
+    assert harness.refreshed == [(worktree.path, worktree.branch_name)]
+
 
 async def test_worktree_linked_in_orca_is_adopted(harness: Harness) -> None:
     existing = harness.orca.add_worktree("LPD-1", reference="LPD-1")
@@ -132,6 +138,7 @@ async def test_worktree_linked_in_orca_is_adopted(harness: Harness) -> None:
     assert harness.orca.created == []
     assert worktree is not None and worktree.orca_worktree_id == existing.id
     assert harness.run(run.id).status is RunStatus.RUNNING
+    assert harness.refreshed == [(existing.path, existing.branch)]
 
 
 async def test_worktree_removed_behind_spyhops_back_is_replaced(harness: Harness) -> None:

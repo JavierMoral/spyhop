@@ -1,12 +1,18 @@
-"""The few local Git questions Orca does not answer. Read-only. A Git command
-on a large repository can take seconds, so the async code runs these
-functions in a thread (`asyncio.to_thread`). A thread cannot be cancelled,
-so a stop of the daemon can wait for a Git command up to its timeout."""
+"""The few local Git questions Orca does not answer. Read-only, except
+`refresh_branch`, which only fast-forwards. A Git command on a large
+repository can take seconds, so the async code runs these functions in a
+thread (`asyncio.to_thread`). A thread cannot be cancelled, so a stop of the
+daemon can wait for a Git command up to its timeout."""
 
+import os
 import subprocess
 from pathlib import Path
 
 _TIMEOUT = 30
+
+# A fetch of one branch of a large repository takes longer than a local
+# command.
+_FETCH_TIMEOUT = 120
 
 # The test directories and modules, which code_changes leaves out.
 _NOT_TESTS = (
@@ -57,6 +63,67 @@ def has_changes(worktree: Path) -> bool:
         return True
 
     return completed.returncode != 0 or bool(completed.stdout.strip())
+
+
+def refresh_branch(worktree: Path, branch: str) -> str:
+    """Fast-forwards ``branch`` in ``worktree`` to ``origin/<branch>`` when
+    that is safe: HEAD is on the branch, the worktree has no changes, and the
+    branch is only behind origin. Otherwise the worktree stays as it is.
+    Returns what happened, or why nothing happened."""
+
+    if _git(worktree, "symbolic-ref", "--quiet", "--short", "HEAD") != branch:
+        return f"not refreshed from origin: HEAD is not on {branch}"
+
+    if has_changes(worktree):
+        return "not refreshed from origin: the worktree has uncommitted changes"
+
+    remote = f"origin/{branch}"
+
+    try:
+        fetched = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(worktree),
+                "fetch",
+                "--quiet",
+                "origin",
+                f"+refs/heads/{branch}:refs/remotes/{remote}",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=_FETCH_TIMEOUT,
+            check=False,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"not refreshed from origin: the fetch failed: {error}"
+
+    if fetched.returncode != 0:
+        reason = fetched.stderr.strip().splitlines()[-1:] or [f"exit {fetched.returncode}"]
+
+        return f"not refreshed from origin: the fetch failed: {reason[0]}"
+
+    counts = _git(worktree, "rev-list", "--left-right", "--count", f"HEAD...{remote}")
+
+    if counts is None:
+        return f"not refreshed from origin: cannot compare {branch} with {remote}"
+
+    ahead, behind = (int(count) for count in counts.split())
+
+    if behind == 0:
+        return f"{branch} is up to date with {remote}"
+
+    if ahead > 0:
+        return (
+            f"not refreshed from origin: {branch} has {ahead} commits that {remote} "
+            f"does not have, and {remote} has {behind} that {branch} does not have"
+        )
+
+    if _output(worktree, "merge", "--ff-only", "--quiet", remote) is None:
+        return f"not refreshed from origin: the fast-forward to {remote} failed"
+
+    return f"fast-forwarded {branch} by {behind} commits to {remote}"
 
 
 def head(worktree: Path) -> str | None:

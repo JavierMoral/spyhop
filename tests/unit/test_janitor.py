@@ -274,6 +274,7 @@ async def test_reopened_ticket_continues_from_its_kept_branch(harness: Harness) 
     assert reopened.base_branch == worktree.branch_name
     # The previous name, so that Orca checks the kept branch out again.
     assert harness.orca.created == [worktree.path.name, worktree.path.name]
+    assert harness.refreshed == [(reopened.path, reopened.branch_name)]
 
 
 async def test_reopened_ticket_starts_over_when_its_branch_was_merged(
@@ -289,6 +290,7 @@ async def test_reopened_ticket_starts_over_when_its_branch_was_merged(
     await harness.launcher.launch_pending()
 
     assert harness.orca.bases == ["master", "master"]
+    assert harness.refreshed == []
 
 
 async def test_reopened_ticket_reuses_a_worktree_that_could_not_be_removed(

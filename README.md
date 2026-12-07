@@ -121,6 +121,11 @@ When a ticket closes, Spyhop stops its agents and removes the worktree:
 - A worktree with uncommitted changes stays as `CLEANUP_BLOCKED`. Commit or
   discard the changes, and Spyhop removes it.
 
+When a run uses a worktree again, or a kept branch, Spyhop fetches the branch
+from `origin`. If the worktree has no changes and the branch is only behind
+`origin`, Spyhop fast-forwards it. Otherwise the worktree stays as it is. The
+log of the service tells what happened, or why nothing happened.
+
 The `CLAUDE-*.md` files are not in Git. Before Spyhop removes the worktree, it
 copies them to `~/Documents/spyhop/worktrees/<KEY>/<worktree id>/`. If the
 copy fails, Spyhop keeps the worktree and tries again in the next cycle.

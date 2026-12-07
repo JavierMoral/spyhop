@@ -389,6 +389,7 @@ class Harness:
         self.free_gb = 500.0
         self.notifications: list[tuple[str, str]] = []
         self.measured: list[Path] = []
+        self.refreshed: list[tuple[Path, str]] = []
         self.dirty: set[Path] = set()
         # The threads of the Git questions, to check that none blocks the loop.
         self.git_threads: list[threading.Thread] = []
@@ -415,6 +416,7 @@ class Harness:
             self.config.application.min_free_disk_gb,
             branch_exists=lambda repository, branch: self._git(branch in self.branches),
             free_bytes=lambda path: self.free_bytes(path),
+            refresh_branch=lambda path, branch: self.refresh_branch(path, branch),
         )
         self.units = FakeUnits()
         self.results_dir = tmp_path / "results"
@@ -505,6 +507,11 @@ class Harness:
 
     async def notify(self, title: str, body: str) -> None:
         self.notifications.append((title, body))
+
+    def refresh_branch(self, path: Path, branch: str) -> str:
+        self.refreshed.append((path, branch))
+
+        return "refreshed"
 
     def free_bytes(self, path: Path) -> int:
         self.measured.append(path)

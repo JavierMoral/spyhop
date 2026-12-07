@@ -1,7 +1,8 @@
 """Gets the worktree of a run: the one that the ticket has, the one that
 Orca links to the ticket, or a new one. A new one comes from the worktree
 script of the repository or from Orca, on the kept branch of a reopened
-ticket when Git still has it."""
+ticket when Git still has it. A worktree that is used again, or a kept
+branch, is fast-forwarded from origin when that is safe."""
 
 import asyncio
 import logging
@@ -16,7 +17,7 @@ from spyhop.domain.exceptions import OrcaCommandError
 from spyhop.domain.models import OrcaWorktree, ResolvedWorkflow, TicketDetails, Worktree
 from spyhop.domain.protocols import WorktreeHost
 from spyhop.infrastructure.disk import GIB, free_bytes
-from spyhop.infrastructure.git import branch_exists
+from spyhop.infrastructure.git import branch_exists, refresh_branch
 from spyhop.infrastructure.persistence.repositories import WorktreeRepository
 from spyhop.infrastructure.worktree_script import (
     WorktreeRequest,
@@ -43,6 +44,7 @@ class WorktreeProvisioner:
         worktree_script: Callable[
             [Path, WorktreeRequest, float], Awaitable[Path]
         ] = run_worktree_script,
+        refresh_branch: Callable[[Path, str], str] = refresh_branch,
     ) -> None:
         self._worktrees = worktrees
         self._worktree_host = worktree_host
@@ -50,6 +52,7 @@ class WorktreeProvisioner:
         self._branch_exists = branch_exists
         self._free_bytes = free_bytes
         self._worktree_script = worktree_script
+        self._refresh_branch = refresh_branch
 
     async def disk_shortage(
         self, issue_key: str, workflow: Callable[[], ResolvedWorkflow]
@@ -103,6 +106,7 @@ class WorktreeProvisioner:
 
             try:
                 await self._worktree_host.show_worktree(current.orca_worktree_id)
+                await self._refresh(issue_key, current.path, current.branch_name)
 
                 return current
             except OrcaCommandError as error:
@@ -172,12 +176,27 @@ class WorktreeProvisioner:
             )
 
             await self._set_display_name(orca_worktree, f"{issue_key} {ticket.summary}")
+
+            if previous is not None:
+                await self._refresh(issue_key, orca_worktree.path, orca_worktree.branch)
         else:
             _log.info("%s: reusing worktree %s linked in Orca", issue_key, orca_worktree.path)
+
+            await self._refresh(issue_key, orca_worktree.path, orca_worktree.branch)
 
         return self._worktrees.create(
             issue_key, orca_worktree, workflow.repository_path, base_branch
         )
+
+    async def _refresh(self, issue_key: str, path: Path, branch: str) -> None:
+        """Fast-forwards a worktree that is used again from origin, when that
+        is safe, and logs what happened or why it did not happen. A branch
+        that someone pushed while the ticket waited starts the run from the
+        pushed commits."""
+
+        outcome = await asyncio.to_thread(self._refresh_branch, path, branch)
+
+        _log.info("%s: %s: %s", issue_key, path, outcome)
 
     async def _set_display_name(self, orca_worktree: OrcaWorktree, display_name: str) -> None:
         """Shows the ticket title in Orca. The name is only for people, so a
