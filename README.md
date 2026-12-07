@@ -32,6 +32,7 @@ and opens a pull request only when you run `/pr` in its terminal.
 - [Usage](#usage)
 - [Troubleshooting](#troubleshooting)
 - [Security](#security)
+- [Development](#development)
 
 ## A ticket, step by step
 
@@ -630,3 +631,26 @@ stops.
   stops a command.
 - A worktree is not a sandbox. The agents run with the permissions of your
   user.
+
+## Development
+
+```sh
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+uv run mypy
+```
+
+The tests fake JIRA, Orca, systemd and Claude. To prove a change of a seam
+end to end, run the basic scenario. A real daemon runs one real Claude turn
+on Haiku in real systemd units, against a fake JIRA and a fake Orca, in an
+isolated world under `$TMPDIR/spyhop-verify/`. It costs some Haiku tokens and
+takes some minutes.
+
+```sh
+uv run python -m verify basic     # VERIFIED or FAILED, then the ledger
+uv run python -m verify cleanup --all
+```
+
+The ledger shows what the runs left behind: processes, pushes, worktrees,
+units, JIRA writes, and changes to the real state of Spyhop. See
+[`.claude/skills/verify/SKILL.md`](.claude/skills/verify/SKILL.md).
