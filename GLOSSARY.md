@@ -44,17 +44,27 @@ A mode (`application.dry_run`, on by default) in which Spyhop only logs what it 
 The ordered **phases** of a workflow. Without `pipeline:`, it is `plan`, `plan_review`, `implement`, or only `implement` when `plan_review: false`.
 
 **Phase**:
-One item of a pipeline: a **pipeline step**, a **checks phase**, or a **code review phase**. A run keeps the pipeline that it started with.
+One item of a pipeline. Each phase has a **phase kind**. A run keeps the pipeline that it started with.
 
-**Pipeline step**:
-`plan`, `plan_review` or `implement`: a phase in which an agent works or a person reviews the plan. Not the same as a **step**.
-_Avoid_: "step" alone, when a step of a unit could be meant
+**Phase kind**:
+What a phase is: an **agent phase**, an **approval phase**, a **command phase** or a **checks phase**. The kind sets who acts, whether the phase changes the branch, and what can repeat (ADR 0020).
+
+**Agent phase**:
+A phase that starts a new agent session with a goal that Spyhop knows: `plan`, in which the **plan agent** writes **CLAUDE-PLAN.md**, or `implement`, in which the **implementation agent** makes commits. Each goal is in the pipeline at most once, and `implement` exactly once.
+
+**Approval phase**:
+A phase in which a person approves something before the run continues. Today it is only `plan_review`: the person approves the plan with `spyhop approve` or on the Orca board.
+
+**Command phase**:
+A phase after `implement` in which a **turn** of the implementation agent runs a command from the configuration, for example `/code-review-loop`, over the commits of the implementation. It can change the branch. Written `code_review:` in the configuration. Today a pipeline has at most one; ADR 0020 removes this limit.
+_Avoid_: "code review phase", because the command can do more than a review
 
 **Checks phase**:
-A phase that runs **checkpoints**. With `on_fail: human`, a failure makes the run **wait**. With `on_fail: fix`, the implementation agent fixes the **findings**, and the checkpoints run again, for at most `rounds` **rounds**. Written `checks:` in the configuration.
+A phase that runs **checkpoints**. The checkpoints do not change the branch. With `on_fail: human`, a failure makes the run **wait**. With `on_fail: fix`, the implementation agent fixes the **findings**, and the checkpoints run again, for at most `rounds` **rounds**. Written `checks:` in the configuration.
 
-**Code review phase**:
-A phase after `implement` that runs a review command, for example `/code-review-loop`, over the commits of the implementation.
+**Pipeline step**:
+`plan`, `plan_review` or `implement` in the configuration: an **agent phase** or an **approval phase**. Not the same as a **step**.
+_Avoid_: "step" alone, when a step of a unit could be meant
 
 **Round**:
 One pass of the checkpoints of a checks phase. Each round counts, also a round that a person or a change of the **inputs** starts.
