@@ -30,6 +30,7 @@ BUDGETS = {
     "claude/agents/checkpoint-variants.md": 1050,
     "claude/agents/checkpoint-verify-fix.md": 1550,
     "claude/agents/custom-pr-reviewer-naming.md": 3850,
+    "claude/agents/custom-pr-reviewer-patterns.md": 1350,
     "claude/agents/custom-pr-reviewer.md": 7050,
     "claude/skills/code-review-loop/SKILL.md": 5100,
     "templates/bug_fix.md": 300,
