@@ -21,8 +21,9 @@ user closes the session, a new one starts at once. When the snooze of a wait
 ends (`spyhop snooze`), the session gets a reminder.
 
 A run that waits for a person holds no agent slot (see
-RunRepository.count_busy). When the person answers and all the slots are
-busy, the request stays pending, and the run resumes when a slot is free.
+RunRepository.count_busy). While all the slots are busy, the supervisor
+does not move such a run: a request of the person stays pending, and the run
+continues when a slot is free.
 The supervisor runs before the launcher in each cycle, so a run that resumes
 gets the free slot before a new run.
 """
@@ -135,7 +136,15 @@ class AgentSupervisor:
 
         await self._reopen_session(run, worktree)
 
-        if self._waits_for_slot(run):
+        if self._slots_full(run):
+            # Each next step of the run can start a process. Only a wait that
+            # did not reach the session goes again.
+
+            if run.alert_pending and run.waiting_reason is not None:
+                await self._alerts.wait(run, run.waiting_reason, run.error_message or "")
+
+            _log.debug("%s: waits for a free agent slot", run.issue_key)
+
             return
 
         workflow = self._workflow(run)
@@ -170,31 +179,16 @@ class AgentSupervisor:
 
         await self._phases.work(run, worktree, workflow)
 
-    def _waits_for_slot(self, run: AutomationRun) -> bool:
-        """Whether the run waits for a person, has a request of the person
-        that starts a process, and all the agent slots are busy."""
+    def _slots_full(self, run: AutomationRun) -> bool:
+        """Whether the run waits for a person without a slot, and all the
+        agent slots are busy."""
 
-        if (
-            self._max_concurrent_agents is None
-            or run.status is not RunStatus.WAITING_FOR_HUMAN
-            or run.waiting_reason is WaitingReason.AGENT_STALLED
-            or not self._runs.has_resume_request(run.id)
-        ):
-            return False
-
-        busy = self._runs.count_busy()
-
-        if busy < self._max_concurrent_agents:
-            return False
-
-        _log.info(
-            "%s: the request of the person waits for a free agent slot (%d of %d busy)",
-            run.issue_key,
-            busy,
-            self._max_concurrent_agents,
+        return (
+            self._max_concurrent_agents is not None
+            and run.status is RunStatus.WAITING_FOR_HUMAN
+            and run.waiting_reason is not WaitingReason.AGENT_STALLED
+            and self._runs.count_busy() >= self._max_concurrent_agents
         )
-
-        return True
 
     async def _end_snooze(self, run: AutomationRun) -> None:
         """The wait that a person snoozed with `spyhop snooze` comes back."""

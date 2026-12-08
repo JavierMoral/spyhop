@@ -94,6 +94,7 @@ def _run_commands(config: Path | None, dry_run: bool | None) -> RunCommands:
         lambda: _orca(settings),
         settings.orca.plan_review_status,
         settings.orca.plan_approved_status,
+        settings.application.max_concurrent_agents,
     )
 
 

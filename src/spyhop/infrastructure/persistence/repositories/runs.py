@@ -133,20 +133,6 @@ class RunRepository:
 
         return int(row[0])
 
-    def has_resume_request(self, run_id: str) -> bool:
-        """Whether a person gave the run a request that starts a process when
-        the supervisor acts on it: an approval, changes to the plan, a
-        message, an acceptance of the failed checkpoints, or a new round of
-        checkpoints."""
-
-        row = self._connection.execute(
-            "SELECT 1 FROM run_commands WHERE run_id = ? AND consumed_at IS NULL "
-            "AND kind IN ('approve', 'replan', 'message', 'accept', 'checks') LIMIT 1",
-            (run_id,),
-        ).fetchone()
-
-        return row is not None
-
     def mark_preparing(self, run_id: str) -> None:
         self._update(run_id, RunStatus.PREPARING, waiting_reason=None, error_message=None)
 

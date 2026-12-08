@@ -13,6 +13,7 @@ from spyhop.application.checkpoint_verdicts import (
     fingerprint,
     run_reason,
 )
+from spyhop.application.run_commands import when_it_acts
 from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.cli.common import (
     ConfigOption,
@@ -147,7 +148,8 @@ def checkpoints_rerun(
 
     For a run that waits with checkpoints_failed when the inputs did not
     change: for example, after you repaired the bundle of the worktree. The
-    running daemon starts the new round on its next cycle. With --failed,
+    running daemon starts the new round on its next cycle, or when an agent
+    slot is free. With --failed,
     the round keeps each PASS whose inputs did not change."""
 
     settings = _load(config)
@@ -174,7 +176,9 @@ def checkpoints_rerun(
     runs.request_checks(automation_run.id, failed)
     _wake()
 
-    typer.echo(f"{automation_run.issue_key}: the checkpoints run again on the next cycle.")
+    when = when_it_acts(runs, automation_run, settings.application.max_concurrent_agents)
+
+    typer.echo(f"{automation_run.issue_key}: the checkpoints run again {when}.")
 
 
 @checkpoints_app.command("exec", hidden=True)

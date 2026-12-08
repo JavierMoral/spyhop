@@ -133,6 +133,36 @@ async def test_a_session_with_a_new_handle_keeps_its_pane(tmp_path: Path) -> Non
     assert wait.startswith("[spyhop] LPD-1: ESPERA: ")
 
 
+async def test_a_wait_that_does_not_reach_the_session_goes_again_while_the_slots_are_busy(
+    tmp_path: Path,
+) -> None:
+    harness, run, _ = await failed_check(tmp_path)
+    send_prompt = harness.orca.send_prompt
+    blocked = [OrcaUncertainError("agent_prompt_blocked")]
+
+    async def blocked_once(terminal: str, prompt: str) -> None:
+        await send_prompt(terminal, prompt)
+
+        if "ESPERA: " in prompt and blocked:
+            raise blocked.pop()
+
+    harness.orca.send_prompt = blocked_once  # type: ignore[method-assign]
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).alert_pending
+
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is RunStatus.RUNNING
+
+    await harness.supervisor.supervise()
+
+    assert not harness.run(run.id).alert_pending
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+
+
 async def test_a_wait_that_does_not_reach_the_session_goes_again_until_it_arrives(
     tmp_path: Path,
 ) -> None:

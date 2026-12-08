@@ -34,8 +34,10 @@ class RunCommands:
         board: Callable[[], BoardMirror],
         plan_review_status: str,
         plan_approved_status: str,
+        max_concurrent_agents: int | None = None,
     ) -> None:
         self._runs = runs
+        self._max_concurrent_agents = max_concurrent_agents
         self._worktrees = worktrees
         self._board = board
         self._statuses = {
@@ -93,7 +95,7 @@ class RunCommands:
         self._runs.add_message(run.id, text)
 
         when = (
-            "on the next cycle"
+            self._when(run)
             if run.status is RunStatus.WAITING_FOR_HUMAN
             and run.waiting_reason is not WaitingReason.AGENT_STALLED
             else "when the turn that runs ends"
@@ -152,7 +154,7 @@ class RunCommands:
         self._runs.approve(run.id)
 
         return CommandResult(
-            f"{run.issue_key}: plan approved; the next phase starts on the next cycle.", warnings
+            f"{run.issue_key}: plan approved; the next phase starts {self._when(run)}.", warnings
         )
 
     def accept(self, issue_key: str) -> CommandResult:
@@ -166,7 +168,7 @@ class RunCommands:
 
         self._runs.accept_failed_checks(run.id)
 
-        return CommandResult(f"{run.issue_key}: the next phase starts on the next cycle.")
+        return CommandResult(f"{run.issue_key}: the next phase starts {self._when(run)}.")
 
     def snooze(self, issue_key: str, until: datetime) -> CommandResult:
         """Hides the wait of the run until ``until``. Then the supervisor
@@ -193,8 +195,11 @@ class RunCommands:
         self._runs.request_plan_changes(run.id, changes)
 
         return CommandResult(
-            f"{run.issue_key}: a new plan agent makes the changes on the next cycle."
+            f"{run.issue_key}: a new plan agent makes the changes {self._when(run)}."
         )
+
+    def _when(self, run: AutomationRun) -> str:
+        return when_it_acts(self._runs, run, self._max_concurrent_agents)
 
     def _active(self, issue_key: str) -> list[AutomationRun]:
         active = self._runs.list(issue_key=issue_key.upper())
@@ -214,3 +219,19 @@ class RunCommands:
 
     def _worktree(self, run: AutomationRun) -> Worktree | None:
         return self._worktrees.get(run.worktree_id) if run.worktree_id else None
+
+
+def when_it_acts(runs: RunRepository, run: AutomationRun, max_concurrent_agents: int | None) -> str:
+    """When the supervisor acts on a request for the run: on the next cycle,
+    or later when the run waits for a person and all the agent slots are
+    busy."""
+
+    if (
+        max_concurrent_agents is not None
+        and run.status is RunStatus.WAITING_FOR_HUMAN
+        and run.waiting_reason is not WaitingReason.AGENT_STALLED
+        and runs.count_busy() >= max_concurrent_agents
+    ):
+        return f"when an agent slot is free (all {max_concurrent_agents} slots are busy)"
+
+    return "on the next cycle"

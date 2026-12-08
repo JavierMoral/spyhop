@@ -773,6 +773,35 @@ async def test_a_person_accepts_the_failed_checks_and_the_next_phase_starts(
     assert pending_commands(harness, run) == []
 
 
+async def test_a_changed_input_does_not_start_a_round_while_the_slots_are_busy(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+    answer(harness, run, "ticket-info", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is RunStatus.RUNNING
+
+    harness.tickets.updated["LPD-1"] = "2026-11-02T09:00:00.000+0000"
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.WAITING_FOR_HUMAN
+    assert harness.checkpoint_runs.last_round(run.id, 0) == 1
+
+    harness.finish(other.id)
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.RUNNING
+    assert harness.checkpoint_runs.last_round(run.id, 0) == 2
+
+
 async def test_a_wait_for_a_person_frees_the_slot_and_the_answer_waits_for_one(
     tmp_path: Path,
 ) -> None:

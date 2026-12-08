@@ -150,3 +150,27 @@ def test_fail_and_retry(harness: Harness) -> None:
     assert failed.message == "LPD-1: DISCOVERED -> FAILED (given up)"
     assert harness.run(run.id).status is RunStatus.FAILED
     assert retried.message.endswith(f"as a retry of {run.id[:8]} (FAILED)")
+
+
+async def test_a_request_says_when_it_waits_for_a_free_slot(harness: Harness) -> None:
+    run = harness.discover()
+
+    await harness.launcher.launch_pending()
+
+    harness.runs.mark_waiting(run.id, WaitingReason.PLAN_REVIEW)
+
+    free = RunCommands(
+        harness.runs, harness.worktrees, lambda: harness.orca, PLAN_REVIEW, PLAN_APPROVED, 1
+    )
+
+    assert free.replan("LPD-1", "Add a test").message.endswith("on the next cycle.")
+
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is RunStatus.RUNNING
+    assert (await free.approve("LPD-1")).message == (
+        "LPD-1: plan approved; the next phase starts when an agent slot is free "
+        "(all 1 slots are busy)."
+    )
