@@ -66,6 +66,10 @@ the code without them.
    An integration test runs against the deployed module. Before step 7,
    deploy the reverted module, and after step 8, deploy the restored module,
    as the repository's `CLAUDE.md` says (for example `gradlew deploy`).
+   Some production files are read only when the portal starts, for example
+   `default.xml` or `portal.properties`. A deploy does not load them again.
+   When a production file is of this kind, restart the bundle after each of
+   these deploys.
 6. Revert the production files. Use `--worktree` so that the index does not
    change. A renamed file (`R`) counts as a deleted old path and an added new
    path.
