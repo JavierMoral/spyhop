@@ -72,7 +72,7 @@ from spyhop.domain.models import (
     Worktree,
 )
 from spyhop.domain.protocols import TicketGateway, UnitGateway
-from spyhop.infrastructure.git import has_changes, head, patch
+from spyhop.infrastructure.git import changes, has_changes, head, patch
 from spyhop.infrastructure.persistence.repositories import StepRunRepository
 
 _log = logging.getLogger(__name__)
@@ -399,10 +399,19 @@ class CheckRunner:
 
         current_head = await asyncio.to_thread(head, worktree.path)
 
-        if current_head != row.head or await asyncio.to_thread(has_changes, worktree.path):
+        if current_head != row.head:
             return CheckpointResult(
                 "FAIL",
-                "the checkpoint changed HEAD or left uncommitted changes in the worktree",
+                f"the checkpoint changed HEAD from {row.head} to {current_head}",
+                result.data,
+            )
+
+        left = await asyncio.to_thread(changes, worktree.path)
+
+        if left:
+            return CheckpointResult(
+                "FAIL",
+                "the checkpoint left uncommitted changes in the worktree: " + "; ".join(left[:10]),
                 result.data,
             )
 

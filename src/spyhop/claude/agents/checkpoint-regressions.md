@@ -37,8 +37,9 @@ the code without them.
   fails, give a FAIL whose first finding is high and names the module.
 - At the start, run `git rev-parse HEAD`. If the result is not `HEAD`, stop
   and give a FAIL with one finding that says so.
-- At the end, run `git status --porcelain`. If it shows a change, give a FAIL
-  with one high finding that lists the changed files.
+- At the end, after the last build or deploy, run `git status --porcelain` in
+  its own command. If it shows a change, give a FAIL with one high finding
+  that lists the changed files.
 
 ## Procedure
 
@@ -112,8 +113,8 @@ the code without them.
      - Deleted by the branch: `rm <file>`.
      - Added by the branch: `mv <file>.checkpoint-regressions <file>`.
    - If you deployed modules, deploy them again.
-   - Run `git status --porcelain` and `git rev-parse HEAD`. The status must be
-     empty and HEAD must be `HEAD`.
+   - After that deploy, run `git status --porcelain` and `git rev-parse HEAD`
+     in their own command. The status must be empty and HEAD must be `HEAD`.
    - A test that fails at `BASE` with the same error is a low finding whose
      summary starts with "Fails at BASE too:". Put the output of both runs in
      `evidence`. A test that passes at `BASE`, or that fails there with a

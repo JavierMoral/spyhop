@@ -53,8 +53,9 @@ steps and of the expected result.
   JSON result.
 - At the start, run `git rev-parse HEAD`. If the result is not `HEAD`, stop
   and give a FAIL with one finding that says so.
-- At the end, run `git status --porcelain`. If it shows a change, give a FAIL
-  with one high finding that lists the changed files.
+- At the end, after the last build or deploy, run `git status --porcelain` in
+  its own command. If it shows a change, give a FAIL with one high finding
+  that lists the changed files.
 
 ## Template text
 

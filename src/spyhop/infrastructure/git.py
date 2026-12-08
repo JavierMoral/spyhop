@@ -55,6 +55,13 @@ def has_changes(worktree: Path) -> bool:
     untracked files, excluded ones aside. An unreadable worktree counts as
     changed, so nothing is retried on a guess."""
 
+    return bool(changes(worktree))
+
+
+def changes(worktree: Path) -> list[str]:
+    """The lines of `git status --porcelain` of the worktree. An unreadable
+    worktree gives one line that says so."""
+
     try:
         completed = subprocess.run(
             ["git", "-C", str(worktree), "status", "--porcelain"],
@@ -63,10 +70,13 @@ def has_changes(worktree: Path) -> bool:
             timeout=_TIMEOUT,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return True
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return [f"git status failed: {error}"]
 
-    return completed.returncode != 0 or bool(completed.stdout.strip())
+    if completed.returncode != 0:
+        return [f"git status failed: {completed.stderr.strip()}"]
+
+    return completed.stdout.splitlines()
 
 
 def refresh_branch(worktree: Path, branch: str) -> str:

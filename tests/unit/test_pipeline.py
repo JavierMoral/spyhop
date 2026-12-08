@@ -505,7 +505,9 @@ async def test_an_exclusive_check_that_leaves_changes_fails_and_blocks_the_next_
     finished = harness.checkpoint_runs.get(row.id)
 
     assert finished is not None and finished.verdict == "FAIL"
-    assert finished.detail is not None and "left uncommitted changes" in finished.detail
+    assert finished.detail == (
+        "the checkpoint left uncommitted changes in the worktree:  M App.java"
+    )
     assert threads and threading.main_thread() not in threads
 
 

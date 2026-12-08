@@ -81,7 +81,8 @@ the code without them.
    - Modified: `git restore --source=HEAD --worktree -- <file>`.
    - Deleted by the branch: `rm <file>`.
    - Added by the branch: `mv <file>.checkpoint-mutation <file>`.
-9. Run `git status --porcelain` and `git rev-parse HEAD`. The status must be
+9. After the last deploy, run `git status --porcelain` and `git rev-parse HEAD`
+   in their own command. The status must be
    empty and HEAD must be `HEAD`. If not, give a FAIL as the Rules say.
 10. Compare each test method of step 5 with the ticket. Do this step also
     when step 7 gave a finding. Only read the code: run no command.
