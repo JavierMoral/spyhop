@@ -13,6 +13,11 @@ class JiraError(SpyhopError):
         self.status_code = status_code
 
 
+class JiraUnavailableError(JiraError):
+    """JIRA did not answer, or answered with a server error: a later request
+    can work."""
+
+
 class JiraAuthenticationError(JiraError):
     pass
 

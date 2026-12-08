@@ -26,7 +26,13 @@ from spyhop.application.work_runner import TurnState, WorkRunner
 from spyhop.config.settings import AgentSettings
 from spyhop.domain.clock import Clock, utc_now
 from spyhop.domain.enums import RunStatus, WaitingReason
-from spyhop.domain.exceptions import OrcaUnavailableError, OrcaUncertainError, SpyhopError
+from spyhop.domain.exceptions import (
+    JiraRateLimitedError,
+    JiraUnavailableError,
+    OrcaUnavailableError,
+    OrcaUncertainError,
+    SpyhopError,
+)
 from spyhop.domain.models import (
     AutomationRun,
     ChecksPhase,
@@ -315,6 +321,12 @@ class PhaseRunner:
             outcome = await self._check_runner.advance(run, worktree, workflow)
         except (OrcaUnavailableError, OrcaUncertainError):
             raise
+        except (JiraUnavailableError, JiraRateLimitedError) as error:
+            # The next cycle tries again: a person can do nothing about it.
+
+            _log.warning("%s: checkpoints will run next cycle: %s", run.issue_key, error)
+
+            return
         except SpyhopError as error:
             await self._alerts.wait(
                 run, WaitingReason.UNKNOWN_STATE, f"checkpoints cannot run: {error}"

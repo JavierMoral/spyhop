@@ -14,6 +14,7 @@ from spyhop.domain.exceptions import (
     JiraAuthenticationError,
     JiraError,
     JiraRateLimitedError,
+    JiraUnavailableError,
 )
 from spyhop.domain.models import JiraUser
 
@@ -140,7 +141,7 @@ class JiraClient:
         try:
             response = await self._http.request(method, url, **kwargs)
         except httpx.HTTPError as error:
-            raise JiraError(f"{method} {url} failed: {type(error).__name__}") from None
+            raise JiraUnavailableError(f"{method} {url} failed: {type(error).__name__}") from None
 
         if response.status_code in (401, 403):
             raise JiraAuthenticationError(
@@ -152,7 +153,9 @@ class JiraClient:
             raise JiraRateLimitedError(_retry_after(response))
 
         if response.is_error:
-            raise JiraError(
+            error_class = JiraUnavailableError if response.status_code >= 500 else JiraError
+
+            raise error_class(
                 f"{method} {url} returned {response.status_code}: {_error_text(response)}",
                 status_code=response.status_code,
             )

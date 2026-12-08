@@ -56,6 +56,7 @@ class FakeTickets:
         self.closed: set[str] = set()
         self.queries: list[str] = []
         self.search_error: Exception | None = None
+        self.issue_error: Exception | None = None
         self.parents: dict[str, str] = {}
         self.hidden: set[str] = set()
         self.summaries: dict[str, str] = {}
@@ -63,6 +64,9 @@ class FakeTickets:
 
     async def issue(self, issue_key: str, fields: list[str]) -> dict[str, Any]:
         self.calls.append(issue_key)
+
+        if self.issue_error is not None:
+            raise self.issue_error
 
         if issue_key in self.hidden:
             raise JiraError(f"{issue_key} not found", status_code=404)

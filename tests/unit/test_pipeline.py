@@ -16,7 +16,7 @@ from spyhop.application.run_commands import RunCommandError, RunCommands
 from spyhop.application.work_results import stream_file
 from spyhop.application.work_runner import prompt_file
 from spyhop.domain.enums import RunStatus, WaitingReason
-from spyhop.domain.exceptions import UnitError
+from spyhop.domain.exceptions import JiraUnavailableError, UnitError
 from spyhop.domain.models import AutomationRun, ChecksPhase, StepRun, Worktree
 from tests.factories import settings
 from tests.fakes import PLAN_APPROVED, PLAN_REVIEW, SPYHOP, Harness, git
@@ -157,6 +157,24 @@ async def test_checks_before_the_plan_run_without_an_agent_and_then_start_it(
         in (worktree.path / "CLAUDE-CHECKPOINT-ticket-info.md").read_text()
     )
     assert git(worktree.path, "status", "--porcelain") == ""
+
+
+async def test_checks_wait_for_jira_without_a_person_when_it_does_not_answer(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    harness.tickets.issue_error = JiraUnavailableError("GET /issue failed: ConnectError")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.RUNNING
+    assert harness.units.started == []
+
+    harness.tickets.issue_error = None
+    await harness.supervisor.supervise()
+
+    assert len(harness.units.started) == 1
 
 
 async def test_a_failed_check_waits_and_runs_again_when_the_ticket_changes(

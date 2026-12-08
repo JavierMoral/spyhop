@@ -9,6 +9,7 @@ from spyhop.domain.exceptions import (
     JiraAuthenticationError,
     JiraError,
     JiraRateLimitedError,
+    JiraUnavailableError,
 )
 from spyhop.infrastructure.jira.client import JiraClient
 
@@ -116,8 +117,23 @@ async def test_network_errors_are_wrapped() -> None:
     respx.get(f"{BASE_URL}/rest/api/3/myself").mock(side_effect=httpx.ConnectError("boom"))
 
     async with client() as jira:
-        with pytest.raises(JiraError, match="ConnectError"):
+        with pytest.raises(JiraUnavailableError, match="ConnectError"):
             await jira.myself()
+
+
+@respx.mock
+async def test_a_server_error_is_unavailable_and_a_client_error_is_not() -> None:
+    respx.get(f"{BASE_URL}/rest/api/3/myself").mock(return_value=httpx.Response(503))
+    respx.get(f"{BASE_URL}/rest/api/3/issue/LPD-1").mock(return_value=httpx.Response(400))
+
+    async with client() as jira:
+        with pytest.raises(JiraUnavailableError):
+            await jira.myself()
+
+        with pytest.raises(JiraError) as error:
+            await jira.issue("LPD-1", [])
+
+    assert not isinstance(error.value, JiraUnavailableError)
 
 
 @respx.mock
