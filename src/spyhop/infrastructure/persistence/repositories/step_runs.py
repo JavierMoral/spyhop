@@ -236,6 +236,25 @@ class StepRunRepository:
 
         return {row["name"]: _to_step_run(row) for row in rows}
 
+    def running_of_ended_runs(self) -> list[StepRun]:
+        """The steps that still run for a run that ended, for example a run
+        that a person marked as failed."""
+
+        rows = self._connection.execute(
+            "SELECT step_runs.* FROM step_runs JOIN automation_runs "
+            "ON automation_runs.id = step_runs.run_id WHERE step_runs.status = 'RUNNING' "
+            "AND automation_runs.status IN ('COMPLETED', 'FAILED', 'CANCELLED') "
+            "ORDER BY step_runs.rowid"
+        )
+
+        return [_to_step_run(row) for row in rows]
+
+    def stop(self, step_run_id: str, detail: str) -> None:
+        self._connection.execute(
+            "UPDATE step_runs SET status = 'STOPPED', detail = ?, finished_at = ? WHERE id = ?",
+            (detail, _to_text(self._now()), step_run_id),
+        )
+
     def set_unit(
         self, checkpoint_run_id: str, unit: str, started_at: datetime, boot_id: str
     ) -> None:

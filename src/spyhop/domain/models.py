@@ -309,7 +309,8 @@ class StepRun:
     head: str
     output_file: Path
     unit: str | None  # set once the unit started
-    status: Literal["RUNNING", "DONE"]
+    # STOPPED: the run ended while the step ran, and Spyhop stopped its unit.
+    status: Literal["RUNNING", "DONE", "STOPPED"]
     verdict: Literal["PASS", "FAIL"] | None
     detail: str | None
     started_at: datetime

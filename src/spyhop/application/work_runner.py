@@ -101,6 +101,11 @@ class WorkRunner:
 
         return row
 
+    async def stop_ended_steps(self) -> None:
+        """Stops the turns and the checkpoints of the runs that ended."""
+
+        await self._steps.stop_ended()
+
     def last_session(self, run_id: str, name: str) -> str | None:
         """The Claude session of the last turn of the agent ``name`` in the
         run ``run_id``."""

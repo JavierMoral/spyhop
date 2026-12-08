@@ -68,6 +68,7 @@ class AgentSupervisor:
     ) -> None:
         self._runs = runs
         self._worktrees = worktrees
+        self._work_runner = work_runner
         self._resolver = resolver
         self._now = now
         self._supervisor_session = supervisor_session
@@ -87,6 +88,8 @@ class AgentSupervisor:
         )
 
     async def supervise(self) -> None:
+        await self._work_runner.stop_ended_steps()
+
         for run in self._runs.list_by_status(*SUPERVISED):
             try:
                 await self._supervise(run)

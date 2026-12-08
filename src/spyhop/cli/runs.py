@@ -408,7 +408,8 @@ def fail(
     """Mark a ticket's active run as FAILED, freeing its agent slot.
 
     For runs Spyhop cannot conclude by itself, such as one waiting with
-    unknown_state. The agent and the worktree in Orca are left untouched."""
+    unknown_state. The daemon stops the turn or the checkpoints that run.
+    The worktree in Orca is left untouched."""
 
     _finish(lambda: _run_commands(config, dry_run).fail(issue_key, reason))
 

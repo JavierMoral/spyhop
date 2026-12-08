@@ -150,6 +150,23 @@ class StepRunner:
 
         return Poll("timeout", f"no result after {timeout}")
 
+    async def stop_ended(self) -> None:
+        """Stops the units of the steps of the runs that ended, and marks
+        those steps as stopped."""
+
+        for row in self._rows.running_of_ended_runs():
+            if row.unit is not None:
+                try:
+                    await self._units.stop(row.unit)
+                except UnitError as error:
+                    _log.warning("%s: %s", row.name, error)
+
+                    continue
+
+            self._rows.stop(row.id, "the run ended while the step ran")
+
+            _log.info("%s: stopped, because its run ended", row.unit or row.name)
+
     def _limited(self, row: StepRun) -> Poll | None:
         """``running`` while a usage limit stops the step, ``unstarted`` when
         the step can start again, or None without a usage limit."""

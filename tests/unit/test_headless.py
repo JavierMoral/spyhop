@@ -308,6 +308,23 @@ async def test_a_turn_that_a_usage_limit_stops_starts_again_later(tmp_path: Path
     assert harness.run(run.id).restarts == 0
 
 
+async def test_the_turn_of_a_run_that_a_person_failed_stops(tmp_path: Path) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    harness.runs.mark_failed(run.id, "marked as failed by a person")
+    await harness.supervisor.supervise()
+
+    [first] = turns(harness)
+
+    assert first.status == "STOPPED"
+    assert harness.units.stopped == [first.unit]
+
+    await harness.supervisor.supervise()
+
+    assert harness.units.stopped == [first.unit]
+
+
 async def test_a_turn_whose_unit_stopped_without_a_result_continues_at_once(
     tmp_path: Path,
 ) -> None:
