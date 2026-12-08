@@ -22,7 +22,7 @@ from spyhop.application.review_ledger import ledger_file, open_findings
 from spyhop.application.run_alerts import RunAlerts
 from spyhop.application.step_runner import log_file
 from spyhop.application.turn_progress import read_progress, repeated_call
-from spyhop.application.work_runner import TurnState, WorkRunner
+from spyhop.application.work_runner import IMPLEMENTATION, TurnState, WorkRunner
 from spyhop.config.settings import AgentSettings
 from spyhop.domain.clock import Clock, utc_now
 from spyhop.domain.enums import RunStatus, WaitingReason
@@ -149,9 +149,9 @@ class PhaseRunner:
             await self.checks(run, worktree, workflow)
         elif isinstance(phase, CommandPhase):
             # A turn of the implementation session, which knows why it made
-            # each choice. A command phase can continue it in a new session.
+            # each choice.
 
-            session_id = self._work.last_session(run.id, "implement", "code_review")
+            session_id = self._work.last_session(run.id, *IMPLEMENTATION)
 
             await self.start_turn(
                 run,
@@ -368,7 +368,7 @@ class PhaseRunner:
         """A turn of the implementation session, in the checks phase, fixes
         the findings."""
 
-        session_id = self._work.last_session(run.id, "implement", "code_review")
+        session_id = self._work.last_session(run.id, *IMPLEMENTATION)
 
         await self.start_turn(
             run,
@@ -498,7 +498,9 @@ class PhaseRunner:
             if state.state == "resume_failed"
             else state.row.session_id
             if state.row is not None
-            else self._work.last_session(run.id, name)
+            else self._work.last_session(
+                run.id, *(IMPLEMENTATION if name in IMPLEMENTATION else (name,))
+            )
         )
         turn = "answer" if run.waiting_reason is WaitingReason.AGENT_QUESTION else "message"
 

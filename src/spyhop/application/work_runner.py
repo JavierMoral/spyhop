@@ -33,6 +33,10 @@ from spyhop.infrastructure.persistence.repositories import StepRunRepository
 
 _log = logging.getLogger(__name__)
 
+# The agents whose turns continue the implementation session. A turn of a
+# command phase can continue it in a new session.
+IMPLEMENTATION = ("implement", "code_review")
+
 
 @dataclass(frozen=True)
 class TurnState:

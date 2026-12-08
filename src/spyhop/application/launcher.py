@@ -25,7 +25,7 @@ from spyhop.application.context_builder import ContextBuilder, ContextError
 from spyhop.application.launch_errors import NotYet, RunFailed, Waiting
 from spyhop.application.step_runner import log_file
 from spyhop.application.supervisor_session import SupervisorSession
-from spyhop.application.work_runner import WorkRunner
+from spyhop.application.work_runner import IMPLEMENTATION, WorkRunner
 from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.application.worktree_provisioner import WorktreeProvisioner
 from spyhop.config.settings import AgentSettings, JiraSettings
@@ -303,7 +303,7 @@ class AgentLauncher:
         # agent knows its own work.
 
         session_id = (
-            self._work.last_session(run.retry_of, "implement")
+            self._work.last_session(run.retry_of, *IMPLEMENTATION)
             if change is not None and run.retry_of
             else None
         )
