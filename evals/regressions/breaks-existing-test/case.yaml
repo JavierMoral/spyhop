@@ -1,0 +1,7 @@
+ticket: LPD-974001
+message: "LPD-974001 Normalize the dashes between spaces in friendly URLs"
+expect:
+  verdict: FAIL
+  files:
+  - FriendlyURLNormalizerUtilTest.java
+  - FriendlyURLNormalizerUtil.java

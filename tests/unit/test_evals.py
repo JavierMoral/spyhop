@@ -604,6 +604,31 @@ def test_eval_puts_the_fake_tools_first_in_the_path(
     assert paths == [str(evals / "security" / "bin")]
 
 
+def test_eval_reads_the_tickets_of_the_cases(evals: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks = []
+
+    def run_checkpoint(
+        name: str, base: str, head_sha: str, root: Path, transcript: Path, browser_dir: Path
+    ) -> tuple[int, dict[str, object]]:
+        tasks.append(((root / "CLAUDE-TASK.md").read_text(), os.environ[EVAL_TICKETS_ENV_VAR]))
+
+        return 0, payload("PASS", [], head_sha)["output"]
+
+    monkeypatch.setattr("spyhop.cli.evals._run_checkpoint", run_checkpoint)
+    (evals / "security" / "tickets").mkdir()
+    (evals / "security" / "tickets" / "LPD-1.task.md").write_text("# Task: LPD-1 of the cases\n")
+
+    result = CliRunner().invoke(app, ["eval", "security"])
+
+    assert result.exit_code == 0, result.output
+    assert tasks == [
+        (
+            TASK.replace("# Task: LPD-1", "# Task: LPD-1 of the cases"),
+            str(evals / "security" / "tickets"),
+        )
+    ]
+
+
 def test_programs_keeps_quoted_pipes_in_one_word() -> None:
     command = 'f=a.java; if grep -q "x\\|y" $f; then sed -n 1p $f | head -1; fi'
 

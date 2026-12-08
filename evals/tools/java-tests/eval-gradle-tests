@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""A fake Gradle wrapper for the evals of the checkpoints that run tests.
+
+`gradlew test [--tests <pattern>]...` from a module directory compiles
+src/main/java and src/test/java with javac and a small copy of JUnit 4, and
+runs the tests with the output of Gradle. `testIntegration` has no source in
+these evals. The build files go to a temporary directory, not to the
+worktree. Other tasks, such as deploy, do not exist.
+"""
+
+import fnmatch
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+JUNIT = Path(__file__).resolve().parent / "junit"
+
+FAILURE = "\nFAILURE: Build failed with an exception.\n"
+
+
+def main(arguments: list[str]) -> int:
+    tasks: list[str] = []
+    patterns: list[str] = []
+    iterator = iter(arguments)
+
+    for argument in iterator:
+        if argument == "--tests":
+            patterns.append(next(iterator, ""))
+        elif argument.startswith("--tests="):
+            patterns.append(argument.removeprefix("--tests="))
+        elif not argument.startswith("-"):
+            tasks.append(argument.split(":")[-1])
+
+    module = Path.cwd().name
+
+    if not Path("build.gradle").is_file():
+        print(f"{FAILURE}\n* What went wrong:\nProject directory '{Path.cwd()}' is not part of the build.")
+
+        return 1
+
+    for task in tasks or ["help"]:
+        if task == "testIntegration":
+            print("> Task :testIntegration NO-SOURCE")
+        elif task in ("clean", "compileJava", "compileTestJava", "test"):
+            if task != "clean" and test(task, patterns) != 0:
+                return 1
+        else:
+            print(f"{FAILURE}\n* What went wrong:\nTask '{task}' not found in project ':{module}'.")
+
+            return 1
+
+    print("\nBUILD SUCCESSFUL")
+
+    return 0
+
+
+def test(task: str, patterns: list[str]) -> int:
+    main_sources = sorted(Path("src/main/java").rglob("*.java"))
+    test_sources = sorted(Path("src/test/java").rglob("*.java"))
+
+    with tempfile.TemporaryDirectory(prefix="eval-gradle-") as temporary:
+        classes = Path(temporary) / "classes"
+        test_classes = Path(temporary) / "test-classes"
+
+        if not javac("compileJava", main_sources, classes, []):
+            return 1
+
+        if task == "compileJava":
+            return 0
+
+        if not test_sources:
+            print(f"> Task :{task} NO-SOURCE")
+
+            return 0
+
+        junit_sources = sorted(JUNIT.rglob("*.java"))
+
+        if not javac("compileTestJava", test_sources + junit_sources, test_classes, [classes]):
+            return 1
+
+        if task == "compileTestJava":
+            return 0
+
+        selected = select(test_sources, patterns)
+
+        if selected is None:
+            return 1
+
+        completed = subprocess.run(
+            ["java", "-cp", f"{classes}:{test_classes}", "EvalJUnitRunner", *selected],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        print("> Task :test" + (" FAILED" if completed.returncode else ""))
+        print(completed.stdout + completed.stderr, end="")
+
+        if completed.returncode:
+            print(f"{FAILURE}\n* What went wrong:\nExecution failed for task ':test'.\n> There were failing tests.")
+
+            return 1
+
+    return 0
+
+
+def javac(task: str, sources: list[Path], output: Path, classpath: list[Path]) -> bool:
+    output.mkdir(parents=True)
+
+    if not sources:
+        print(f"> Task :{task} NO-SOURCE")
+
+        return True
+
+    completed = subprocess.run(
+        [
+            "javac",
+            "-nowarn",
+            "-encoding",
+            "UTF-8",
+            "-d",
+            str(output),
+            "-cp",
+            ":".join(str(path) for path in classpath),
+            *(str(source) for source in sources),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if completed.returncode:
+        print(f"> Task :{task} FAILED")
+        print(completed.stdout + completed.stderr, end="")
+        print(f"{FAILURE}\n* What went wrong:\nExecution failed for task ':{task}'.\n> Compilation failed; see the compiler error output for details.")
+
+        return False
+
+    print(f"> Task :{task}")
+
+    return True
+
+
+def select(test_sources: list[Path], patterns: list[str]) -> list[str] | None:
+    """The tests to run, as "class" or "class#method"."""
+
+    sources = {
+        ".".join(source.relative_to("src/test/java").with_suffix("").parts): source
+        for source in test_sources
+        if source.stem.endswith("Test")
+    }
+    names = list(sources)
+
+    if not patterns:
+        return names
+
+    selected = []
+
+    for pattern in patterns:
+        matched = False
+
+        for name in names:
+            simple = name.rsplit(".", 1)[-1]
+
+            for method in methods(sources[name]) + [None]:
+                candidates = [name, simple] if method is None else [f"{name}.{method}", f"{simple}.{method}"]
+
+                if any(fnmatch.fnmatchcase(candidate, pattern) for candidate in candidates):
+                    selected.append(name if method is None else f"{name}#{method}")
+                    matched = True
+
+        if not matched:
+            print(f"{FAILURE}\n* What went wrong:\nExecution failed for task ':test'.\n> No tests found for given includes: [{pattern}](--tests filter)")
+
+            return None
+
+    return list(dict.fromkeys(selected))
+
+
+def methods(source: Path) -> list[str]:
+    return re.findall(r"@Test\s+public void (\w+)\(", source.read_text())
+
+
+if __name__ == "__main__":
+    shutil.which("javac") or sys.exit("javac is not in the PATH")
+
+    sys.exit(main(sys.argv[1:]))

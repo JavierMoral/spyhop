@@ -58,7 +58,8 @@ def eval_checkpoint(
     the agent there. The agent is checkpoint-<agent>.md when it exists, and
     its cases give the expected verdict. Otherwise the agent is <agent>.md,
     a review agent, and its cases give the expected findings. `spyhop
-    ticket` reads the tickets of <evals dir>/tickets, not JIRA. The bin/
+    ticket` reads the tickets of the tickets/ directory of the cases, or of
+    <evals dir>/tickets, not JIRA. The bin/
     directory of the cases, if any, comes first in the PATH, so the agent
     runs its fake tools instead of the real ones. Each run adds
     a line with its consumption and its result to <evals dir>/metrics.jsonl,
@@ -102,7 +103,11 @@ def eval_checkpoint(
     agent_sha = hashlib.sha256(agent).hexdigest()
     agent_copy = evals_dir() / "agents" / f"{agent_sha}.md"
     eval_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-    tickets_dir = evals_dir() / "tickets"
+    tickets_dir = eval_cases_dir(checkpoint) / "tickets"
+
+    if not tickets_dir.is_dir():
+        tickets_dir = evals_dir() / "tickets"
+
     results_dir = evals_dir() / checkpoint / "results" / eval_id
 
     results_dir.mkdir(parents=True)

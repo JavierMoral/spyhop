@@ -10,6 +10,8 @@ security cases are private:
 
     <evals dir>/tickets/<KEY>.txt        the ticket, as `spyhop ticket` shows it
     <evals dir>/tickets/<KEY>.task.md    the CLAUDE-TASK.md of the run
+    <evals dir>/<agent>/tickets/         the tickets of the cases of the agent,
+                                         instead of <evals dir>/tickets
     <evals dir>/<agent>/shared/          files that each base gets, for example
                                          the rule catalog of a review agent
     <evals dir>/<agent>/bin/             fake tools that come first in the PATH
