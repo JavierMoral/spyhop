@@ -40,7 +40,7 @@ from spyhop.domain.exceptions import (
 from spyhop.domain.models import (
     AutomationRun,
     ChecksPhase,
-    CodeReviewPhase,
+    CommandPhase,
     ResolvedWorkflow,
     TicketDetails,
     TicketRef,
@@ -76,19 +76,19 @@ class _Prepared:
 
 
 def with_code_review(workflow: ResolvedWorkflow, command: str | None) -> ResolvedWorkflow:
-    """The workflow with a code_review phase after implement that runs
-    ``command`` (agents.review_command), when it has no code_review phase."""
+    """The workflow with a command phase after implement that runs
+    ``command`` (agents.review_command), when it has no command phase."""
 
     phases = workflow.phases
 
-    if command is None or any(isinstance(phase, CodeReviewPhase) for phase in phases):
+    if command is None or any(isinstance(phase, CommandPhase) for phase in phases):
         return workflow
 
     implement = phases.index("implement")
 
     return dataclasses.replace(
         workflow,
-        pipeline=(*phases[: implement + 1], CodeReviewPhase(command), *phases[implement + 1 :]),
+        pipeline=(*phases[: implement + 1], CommandPhase(command), *phases[implement + 1 :]),
     )
 
 

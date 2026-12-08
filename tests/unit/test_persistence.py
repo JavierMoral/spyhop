@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from spyhop.domain.enums import RunStatus, SessionStatus, WaitingReason, WorktreeStatus
-from spyhop.domain.models import ChecksPhase, CodeReviewPhase, OrcaWorktree
+from spyhop.domain.models import ChecksPhase, CommandPhase, OrcaWorktree
 from spyhop.infrastructure.persistence.database import _MIGRATIONS, connect, transaction
 from spyhop.infrastructure.persistence.repositories import (
     PullRequestRepository,
@@ -178,7 +178,8 @@ def test_the_pipeline_of_a_run_is_stored_and_a_broken_one_is_ignored(tmp_path: P
     runs = RunRepository(connection)
     pipeline = (
         "implement",
-        CodeReviewPhase("/code-review-loop"),
+        CommandPhase("/code-review-loop"),
+        CommandPhase("/pr-check"),
         ChecksPhase(("regressions", "security"), "fix", 2),
     )
 

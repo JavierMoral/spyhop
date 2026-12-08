@@ -6,12 +6,7 @@ A pipeline has the pipeline steps `plan`, `plan_review` and `implement`, checks 
 
 The code review phase is the only phase that runs a command from the configuration. Some commands check the branch and also change it. For example, `/pr-check` of liferay-portal rebases the branch, commits the format and the generated output, and needs a session that fixes what it finds. Such a command cannot be a checkpoint, and a second `code_review` phase is refused.
 
-The limit of one code review phase comes from the implementation, not from the design:
-
-- Spyhop finds the state of the turn by the name `code_review` alone (`phase_runner.py`, `work_runner.py`).
-- When the run completes, Spyhop reads the ledger of `/code-review-loop`.
-
-Before `b067088`, an Orca run put the review command in `CLAUDE-TASK.md`. That reason does not apply anymore.
+Only `validate_pipeline` sets the limit of one code review phase. Spyhop keeps the state of each turn by the index of its phase (`step_runs.phase`). When the run completes, it reads the ledger of `/code-review-loop` only when the ledger file exists in the worktree. Before `b067088`, an Orca run put the review command in `CLAUDE-TASK.md`. That reason does not apply anymore.
 
 ## Decision
 
@@ -34,9 +29,9 @@ Each phase has one of four kinds. The kind sets who acts, whether the phase chan
 
 These rules apply to all the kinds:
 
-1. The kind can repeat, the instance cannot. Each agent goal is in the pipeline at most once, and `implement` exactly once. Each approval is for one thing. Command phases can repeat, and each command phase has its own identity for its state. Checks phases can repeat, and each checkpoint is in the pipeline at most once, because Spyhop finds its verdict by its name.
+1. The kind can repeat, the instance cannot. Each agent goal is in the pipeline at most once, and `implement` exactly once. Each approval is for one thing. Command phases can repeat, and Spyhop keeps the state of each one by its index in the pipeline. Checks phases can repeat, and each checkpoint is in the pipeline at most once, because Spyhop finds its verdict by its name.
 2. A command phase comes after `implement`, because it needs the implementation session.
-3. A checks phase comes after each phase that changes the branch: `implement` and each command phase. Thus no change reaches the end of the pipeline without a check.
+3. A checks phase should come after the last phase that changes the branch: `implement` or a command phase. Thus no change reaches the end of the pipeline without a check. Spyhop does not enforce this order, because the default pipeline has no checks phase, and `agents.review_command` adds a command phase at its end.
 4. The turns `fix`, `answer` and `message` are not phases. An event starts them, not a position in the pipeline.
 5. A check without an agent, for example a script that gives `PASS` or `FAIL` by its exit code, is a kind of checkpoint, not a kind of phase. It uses the stages, the verdict of its inputs (ADR 0007) and `on_fail` of the checks phase.
 
@@ -52,16 +47,16 @@ The configuration names each phase by its kind:
   on_fail: fix
 ```
 
-The forms of today (`- plan`, `- plan_review`, `- implement`, `- code_review: <command>`) stay as aliases.
+The earlier forms (`- plan`, `- plan_review`, `- implement`, `- code_review: <command>`) stay as aliases.
 
 ## Consequences
 
 - A pipeline can run `/code-review-loop` and `/pr-check` as two command phases.
-- `validate_pipeline` does not refuse a second command phase. It refuses a pipeline in which no checks phase comes after a phase that changes the branch. A pipeline that ends with `code_review` becomes invalid.
-- The state of a command turn has an identity for each phase. Spyhop reads the ledger only for a command phase that runs `/code-review-loop`.
+- `validate_pipeline` does not refuse a second command phase. It still refuses a command phase before `implement`.
+- The turn of each command phase keeps the name and the kind `code_review`, and the timeout `agents.code_review_timeout_minutes`.
 - `agents.review_command` adds a command phase only when the pipeline has none, as `with_code_review` does today.
 - A run keeps the pipeline that it started with, so the aliases keep the runs that started before the change.
-- GLOSSARY.md names the four kinds. **Command phase** replaces **Code review phase**. The configuration keys `agent:`, `approval:` and `command:` come with the code.
+- GLOSSARY.md names the four kinds. **Command phase** replaces **Code review phase**.
 - The `format` checkpoint can become a check without an agent.
 
 ## Rejected alternatives
@@ -69,3 +64,4 @@ The forms of today (`- plan`, `- plan_review`, `- implement`, `- code_review: <c
 - `/pr-check` as a checkpoint. After an exclusive checkpoint, HEAD must not change and the worktree must be clean, and `/pr-check` rebases and commits. A checkpoint also runs only with the tools `Bash`, `Read`, `Glob`, `Grep` and `StructuredOutput`, and `/pr-check` needs the `Agent` tool for its subagents.
 - Two commands in the text of one code review phase. The model decides if it runs both commands and in which order, and the two commands share one timeout.
 - A phase kind for checks without an agent. It would repeat the stages, the verdicts and `on_fail` of the checks phase.
+- A rule that refuses a pipeline without a checks phase after each phase that changes the branch. It makes the default pipeline invalid, and also a pipeline without checks to which `agents.review_command` adds a command phase.

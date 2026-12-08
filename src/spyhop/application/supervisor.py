@@ -1,7 +1,7 @@
 """Follows each started run, phase by phase.
 
 A phase of the pipeline of a run is a checks phase or a phase of a headless
-agent: plan, implement or code_review. An agent works in turns of
+agent: plan, implement or a command phase. An agent works in turns of
 `claude -p` in systemd units (see WorkRunner), and each turn ends with a
 result. PhaseRunner starts each phase and acts on the result of each turn.
 A checks phase runs without an agent through CheckRunner. When it fails,

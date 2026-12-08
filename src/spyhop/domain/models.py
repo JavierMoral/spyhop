@@ -57,14 +57,15 @@ class ChecksPhase:
 
 
 @dataclass(frozen=True)
-class CodeReviewPhase:
-    """A review of the commits of the implementation with ``command``, for
-    example /code-review-loop. It is a turn of the implementation session."""
+class CommandPhase:
+    """A turn of the implementation session that runs ``command`` over the
+    commits of the implementation, for example /code-review-loop. A
+    pipeline can have more than one (ADR 0020)."""
 
     command: str
 
 
-Phase = ChecksPhase | CodeReviewPhase | str
+Phase = ChecksPhase | CommandPhase | str
 
 
 def validate_pipeline(phases: tuple[Phase, ...]) -> None:
@@ -94,16 +95,14 @@ def validate_pipeline(phases: tuple[Phase, ...]) -> None:
 
     implement = phases.index("implement")
     names: list[str] = []
-    reviews = [index for index, phase in enumerate(phases) if isinstance(phase, CodeReviewPhase)]
 
-    if len(reviews) > 1:
-        raise ValueError("code_review is in the pipeline more than once")
-
-    if reviews and reviews[0] < implement:
-        raise ValueError("code_review must come after the implement step")
+    if any(
+        isinstance(phase, CommandPhase) and index < implement for index, phase in enumerate(phases)
+    ):
+        raise ValueError("a command phase must come after the implement step")
 
     for index, phase in enumerate(phases):
-        if isinstance(phase, str | CodeReviewPhase):
+        if isinstance(phase, str | CommandPhase):
             continue
 
         if phase.on_fail == "fix" and index < implement:

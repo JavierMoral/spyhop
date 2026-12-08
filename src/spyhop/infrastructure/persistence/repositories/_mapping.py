@@ -13,7 +13,7 @@ from spyhop.domain.models import (
     AgentSession,
     AutomationRun,
     ChecksPhase,
-    CodeReviewPhase,
+    CommandPhase,
     Phase,
     StepRun,
     Worktree,
@@ -73,8 +73,8 @@ def _phase_name(phase: Phase) -> str:
     if isinstance(phase, str):
         return phase
 
-    if isinstance(phase, CodeReviewPhase):
-        return f"code_review ({phase.command})"
+    if isinstance(phase, CommandPhase):
+        return f"command ({phase.command})"
 
     return f"checks ({', '.join(phase.checkpoints)})"
 
@@ -88,7 +88,7 @@ def _phase_from_json(phase: Any) -> Phase:
         return phase
 
     if "command" in phase:
-        return CodeReviewPhase(**phase)
+        return CommandPhase(**phase)
 
     return ChecksPhase(**{**phase, "checkpoints": tuple(phase["checkpoints"])})
 
@@ -104,8 +104,8 @@ def _pipeline_from_json(text: str | None) -> tuple[Phase, ...] | None:
         phases = tuple(_phase_from_json(phase) for phase in json.loads(text))
 
         for phase in phases:
-            if isinstance(phase, CodeReviewPhase) and not isinstance(phase.command, str):
-                raise ValueError(f"not a code_review phase: {phase}")
+            if isinstance(phase, CommandPhase) and not isinstance(phase.command, str):
+                raise ValueError(f"not a command phase: {phase}")
 
             if isinstance(phase, ChecksPhase) and (
                 phase.on_fail not in ("human", "fix")

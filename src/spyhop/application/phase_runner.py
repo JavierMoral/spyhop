@@ -1,6 +1,6 @@
 """Starts the phases of a run's pipeline and acts on their results: the
-turns of the headless agents (plan, implement, code_review), the checks
-phases and their fixes, and the end of the run.
+turns of the headless agents (plan, implement and the command phases), the
+checks phases and their fixes, and the end of the run.
 
 An agent works in turns of `claude -p` (see WorkRunner). A turn ends with a
 result: done, a question for a person, or nothing valid. The messages of a
@@ -36,7 +36,7 @@ from spyhop.domain.exceptions import (
 from spyhop.domain.models import (
     AutomationRun,
     ChecksPhase,
-    CodeReviewPhase,
+    CommandPhase,
     ResolvedWorkflow,
     StepRun,
     Worktree,
@@ -147,7 +147,7 @@ class PhaseRunner:
 
         if isinstance(phase, ChecksPhase):
             await self.checks(run, worktree, workflow)
-        elif isinstance(phase, CodeReviewPhase):
+        elif isinstance(phase, CommandPhase):
             # A turn of the implementation session, which knows why it made
             # each choice.
 
@@ -219,7 +219,7 @@ class PhaseRunner:
         phase = workflow.phases[run.phase]
         name = (
             "code_review"
-            if isinstance(phase, CodeReviewPhase)
+            if isinstance(phase, CommandPhase)
             else "plan"
             if phase == "plan"
             else "implement"

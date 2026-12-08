@@ -63,12 +63,13 @@ pipelines:                        # checkpoints are subagents in
                                   # `spyhop claude install` links them there
     - checks: [existing-fix, ticket-info, repro-steps, reproduce]
       on_fail: human              # the run waits for you
-    - plan
-    - plan_review
+    - agent: plan
+    - approval: plan
     - checks: [ownership]            # the fix is in a component of your team
       on_fail: human
-    - implement
-    # - code_review: /code-review-loop --rounds 2  # reviews the commits
+    - agent: implement
+    # - command: /code-review-loop --rounds 2  # reviews the commits; a
+    #                                          # pipeline can have more than one
     - checks: [format, regressions, verify-fix, edge-cases, mutation, variants,
                security, silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
@@ -76,10 +77,10 @@ pipelines:                        # checkpoints are subagents in
   feature:
     - checks: [ticket-info]          # the acceptance criteria are clear
       on_fail: human
-    - plan
-    - plan_review
-    - implement
-    # - code_review: /code-review-loop --rounds 2
+    - agent: plan
+    - approval: plan
+    - agent: implement
+    # - command: /code-review-loop --rounds 2
     - checks: [format, regressions, mutation, security, silent-failures,
                plan-alignment, acceptance-criteria]
       on_fail: fix
@@ -87,9 +88,9 @@ pipelines:                        # checkpoints are subagents in
   technical_task:
     - checks: [ticket-info]          # the ticket says what the change must do
       on_fail: human
-    - plan
-    - plan_review
-    - implement
+    - agent: plan
+    - approval: plan
+    - agent: implement
     - checks: [format, regressions, edge-cases, security, silent-failures,
                plan-alignment, acceptance-criteria]
       on_fail: fix
@@ -117,7 +118,7 @@ agents:
   model: sonnet                   # implements; a new agent after the plan is approved
   effort: high
   max_restarts: 1                 # one more turn after a turn without a valid end, then wait
-  # review_command: /code-review-loop --rounds 2  # a code_review phase after implement
+  # review_command: /code-review-loop --rounds 2  # a command phase after implement
   # implement_timeout_minutes: 360   # a turn without a result stops, and the agent continues
   # code_review_timeout_minutes: 120
   # progress_minutes: 15          # the progress of a long turn goes to the supervisor session; 0: never

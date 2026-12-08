@@ -319,18 +319,27 @@ to both workflows. `bug_fix.md`, `feature.md` and `technical_task.md` include
 
 ### Pipelines and checkpoints
 
-A pipeline sets the phases of a workflow, in order. A checks phase runs
-checkpoints, which are Claude Code subagents that verify the work.
+A pipeline sets the phases of a workflow, in order. Each phase has one of
+four kinds (ADR 0020):
+
+- `agent: plan` or `agent: implement` starts a new agent session with that
+  goal. A pipeline has `implement` exactly once, and `plan` at most once.
+- `approval: plan` waits until you approve the plan. It comes just after
+  `agent: plan`.
+- `command: <command>` runs a command, usually a slash command, in a turn of
+  the implementation session.
+- `checks: [...]` runs checkpoints, which are Claude Code subagents that
+  verify the work.
 
 ```yaml
 pipelines:
   bug:
     - checks: [ticket-info, repro-steps, reproduce]
       on_fail: human              # the run waits for you
-    - plan
-    - plan_review
-    - implement
-    - code_review: /code-review-loop --rounds 2
+    - agent: plan
+    - approval: plan
+    - agent: implement
+    - command: /code-review-loop --rounds 2
     - checks: [format, regressions, verify-fix, edge-cases, mutation, variants,
                security, silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
@@ -343,9 +352,13 @@ projects:
         pipeline: bug             # instead of plan_review
 ```
 
-A `code_review` phase comes after `implement`, at most once. It runs its
-command over the commits of the implementation, before the checks after it,
-as a turn of the implementation session.
+A command phase comes after `implement`. A pipeline can have more than one,
+and they run in order. Each one runs its command over the commits of the
+implementation, as a turn of the implementation session. A command can change
+the branch, so put a checks phase after the last command phase.
+
+The earlier forms `plan`, `plan_review`, `implement` and
+`code_review: <command>` still work.
 
 When the run completes, Spyhop reads the ledger of `/code-review-loop` in the
 Git directory of the worktree. The message of the completed run gives each

@@ -50,20 +50,20 @@ One item of a pipeline. Each phase has a **phase kind**. A run keeps the pipelin
 What a phase is: an **agent phase**, an **approval phase**, a **command phase** or a **checks phase**. The kind sets who acts, whether the phase changes the branch, and what can repeat (ADR 0020).
 
 **Agent phase**:
-A phase that starts a new agent session with a goal that Spyhop knows: `plan`, in which the **plan agent** writes **CLAUDE-PLAN.md**, or `implement`, in which the **implementation agent** makes commits. Each goal is in the pipeline at most once, and `implement` exactly once.
+A phase that starts a new agent session with a goal that Spyhop knows: `plan`, in which the **plan agent** writes **CLAUDE-PLAN.md**, or `implement`, in which the **implementation agent** makes commits. Each goal is in the pipeline at most once, and `implement` exactly once. Written `agent: plan` or `agent: implement` in the configuration.
 
 **Approval phase**:
-A phase in which a person approves something before the run continues. Today it is only `plan_review`: the person approves the plan with `spyhop approve` or on the Orca board.
+A phase in which a person approves something before the run continues. Today a person approves only the plan, with `spyhop approve` or on the Orca board. Written `approval: plan` in the configuration.
 
 **Command phase**:
-A phase after `implement` in which a **turn** of the implementation agent runs a command from the configuration, for example `/code-review-loop`, over the commits of the implementation. It can change the branch. Written `code_review:` in the configuration. Today a pipeline has at most one; ADR 0020 removes this limit.
+A phase after `implement` in which a **turn** of the implementation agent runs a command from the configuration, for example `/code-review-loop`, over the commits of the implementation. It can change the branch. A pipeline can have more than one. Written `command:` in the configuration. Its turn has the kind `code_review`.
 _Avoid_: "code review phase", because the command can do more than a review
 
 **Checks phase**:
 A phase that runs **checkpoints**. The checkpoints do not change the branch. With `on_fail: human`, a failure makes the run **wait**. With `on_fail: fix`, the implementation agent fixes the **findings**, and the checkpoints run again, for at most `rounds` **rounds**. Written `checks:` in the configuration.
 
 **Pipeline step**:
-`plan`, `plan_review` or `implement` in the configuration: an **agent phase** or an **approval phase**. Not the same as a **step**.
+`plan`, `plan_review` or `implement`: an **agent phase** or an **approval phase**. The configuration also accepts these names as the earlier forms of `agent:` and `approval:`. Not the same as a **step**.
 _Avoid_: "step" alone, when a step of a unit could be meant
 
 **Round**:

@@ -25,7 +25,7 @@ from pydantic_settings import (
 
 from spyhop.config.paths import default_env_file, expand_path
 from spyhop.domain.exceptions import ConfigurationError
-from spyhop.domain.models import ChecksPhase, CodeReviewPhase, Phase, validate_pipeline
+from spyhop.domain.models import ChecksPhase, CommandPhase, Phase, validate_pipeline
 
 
 def _expand(value: Any) -> Any:
@@ -88,17 +88,70 @@ class ChecksPhaseSettings(BaseModel):
     rounds: int = Field(default=3, ge=1)
 
 
+class AgentPhaseSettings(BaseModel):
+    """A pipeline phase that starts a new agent session with a goal that
+    Spyhop knows (ADR 0020)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: Literal["plan", "implement"]
+
+
+class ApprovalPhaseSettings(BaseModel):
+    """A pipeline phase in which a person approves something before the run
+    continues. Today a person approves only the plan (ADR 0020)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approval: Literal["plan"]
+
+
+class CommandPhaseSettings(BaseModel):
+    """A pipeline phase in which a turn of the implementation session runs a
+    command over the commits of the implementation (ADR 0020)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    command: str = Field(min_length=1)
+
+
 class CodeReviewPhaseSettings(BaseModel):
-    """A review of the commits after the implementation, with a command."""
+    """The earlier form of a command phase."""
 
     model_config = ConfigDict(extra="forbid")
 
     code_review: str = Field(min_length=1)
 
 
+# The strings plan, plan_review and implement and code_review: are the
+# earlier forms of agent:, approval: and command:.
 PipelineItem = (
-    Literal["plan", "plan_review", "implement"] | ChecksPhaseSettings | CodeReviewPhaseSettings
+    Literal["plan", "plan_review", "implement"]
+    | AgentPhaseSettings
+    | ApprovalPhaseSettings
+    | CommandPhaseSettings
+    | CodeReviewPhaseSettings
+    | ChecksPhaseSettings
 )
+
+
+def _phase(item: PipelineItem) -> Phase:
+    if isinstance(item, str):
+        return item
+
+    if isinstance(item, AgentPhaseSettings):
+        return item.agent
+
+    if isinstance(item, ApprovalPhaseSettings):
+        return "plan_review"
+
+    if isinstance(item, CommandPhaseSettings):
+        return CommandPhase(item.command.strip())
+
+    if isinstance(item, CodeReviewPhaseSettings):
+        return CommandPhase(item.code_review.strip())
+
+    return ChecksPhase(tuple(item.checks), item.on_fail, item.rounds)
 
 
 class WorkflowSettings(BaseModel):
@@ -190,7 +243,7 @@ class AgentSettings(BaseModel):
     # turn, before the run waits for a person.
     max_restarts: int = Field(default=1, ge=0)
     # A command, usually a slash command, that reviews the commits after the
-    # implementation: a code_review phase for a pipeline without one.
+    # implementation: a command phase for a pipeline without one.
     review_command: str | None = None
     # A checkpoint that runs longer than this counts as a FAIL.
     checkpoint_timeout_minutes: float = Field(default=180, gt=0)
@@ -205,6 +258,7 @@ class AgentSettings(BaseModel):
     # (agent_stalled). The run goes on when the log changes. 0: no check.
     stall_minutes: float = Field(default=60, ge=0)
     loop_calls: int = Field(default=8, ge=0)
+    # The implement_timeout_minutes of a turn of a command phase.
     code_review_timeout_minutes: float = Field(default=120, gt=0)
     # Refuse the first change of each existing file in a session of an agent,
     # until the agent gives its callers and tests (see fact_gate).
@@ -296,14 +350,7 @@ class Settings(BaseSettings):
         return self
 
     def pipeline(self, name: str) -> tuple[Phase, ...]:
-        return tuple(
-            item
-            if isinstance(item, str)
-            else CodeReviewPhase(item.code_review.strip())
-            if isinstance(item, CodeReviewPhaseSettings)
-            else ChecksPhase(tuple(item.checks), item.on_fail, item.rounds)
-            for item in self.pipelines[name]
-        )
+        return tuple(_phase(item) for item in self.pipelines[name])
 
     def enabled_projects(self) -> dict[str, ProjectSettings]:
         return {key: project for key, project in self.projects.items() if project.enabled}

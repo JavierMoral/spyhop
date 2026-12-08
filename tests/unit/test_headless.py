@@ -14,7 +14,7 @@ from spyhop.application.plan_chat import chat_lock
 from spyhop.application.run_commands import RunCommandError, RunCommands
 from spyhop.application.work_runner import prompt_file
 from spyhop.domain.enums import RunStatus, WaitingReason
-from spyhop.domain.models import AutomationRun, ChecksPhase, CodeReviewPhase, StepRun, Worktree
+from spyhop.domain.models import AutomationRun, ChecksPhase, CommandPhase, StepRun, Worktree
 from tests.fakes import PLAN_APPROVED, PLAN_REVIEW, SPYHOP, Harness, git
 from tests.unit.test_checkpoint_planner import checkpoint
 from tests.unit.test_pipeline import TEST, answer, harness_with, ran, running, started, written
@@ -124,6 +124,47 @@ async def test_a_headless_run_implements_reviews_and_checks_in_one_session(
     await harness.supervisor.supervise()
 
     assert harness.run(run.id).status is RunStatus.COMPLETED
+
+
+async def test_two_command_phases_run_in_order_in_the_implementation_session(
+    tmp_path: Path,
+) -> None:
+    harness, run, worktree = await implementing(
+        tmp_path,
+        "implement",
+        {"command": "/code-review-loop --rounds 1"},
+        {"command": "/pr-check"},
+        {"checks": ["regressions"]},
+    )
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree)
+    await harness.supervisor.supervise()
+
+    [_, review] = turns(harness)
+
+    assert (harness.run(run.id).phase, review.phase) == (1, 1)
+    assert "Ejecuta `/code-review-loop --rounds 1`" in prompt_file(review).read_text()
+
+    done(review, worktree)
+    await harness.supervisor.supervise()
+
+    [_, _, check] = turns(harness)
+
+    assert (harness.run(run.id).phase, check.phase) == (2, 2)
+    assert (check.name, check.turn, check.session_id) == (
+        "code_review",
+        "code_review",
+        first.session_id,
+    )
+    assert "Ejecuta `/pr-check`" in prompt_file(check).read_text()
+
+    done(check, worktree)
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).phase == 3
+    assert [row.name for row in running(harness, run)] == ["regressions"]
 
 
 async def test_a_question_waits_for_a_person(tmp_path: Path) -> None:
@@ -577,7 +618,7 @@ async def test_a_fix_round_keeps_a_pass_whose_inputs_did_not_change(tmp_path: Pa
     assert kept.detail == "kept from round 1"
 
 
-async def test_the_review_command_becomes_a_code_review_phase(tmp_path: Path) -> None:
+async def test_the_review_command_becomes_a_command_phase(tmp_path: Path) -> None:
     harness = headless(tmp_path, "implement", {"checks": ["regressions"]})
 
     harness.config.agents.review_command = "/code-review-loop --rounds 2"
@@ -586,7 +627,7 @@ async def test_the_review_command_becomes_a_code_review_phase(tmp_path: Path) ->
 
     assert harness.run(run.id).pipeline == (
         "implement",
-        CodeReviewPhase("/code-review-loop --rounds 2"),
+        CommandPhase("/code-review-loop --rounds 2"),
         ChecksPhase(("regressions",)),
     )
     assert "## Review" not in (worktree.path / "CLAUDE-TASK.md").read_text()

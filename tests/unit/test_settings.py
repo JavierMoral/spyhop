@@ -6,7 +6,7 @@ import pytest
 from spyhop.application.workflow_resolver import WorkflowResolver
 from spyhop.config.settings import AgentSettings, load_settings
 from spyhop.domain.exceptions import ConfigurationError
-from spyhop.domain.models import ChecksPhase, CodeReviewPhase
+from spyhop.domain.models import ChecksPhase, CommandPhase
 from tests.factories import settings
 
 
@@ -149,10 +149,47 @@ def test_a_pipeline_gives_the_phases_and_the_plan_review(tmp_path: Path) -> None
         "plan",
         "plan_review",
         "implement",
-        CodeReviewPhase("/code-review-loop --rounds 2"),
+        CommandPhase("/code-review-loop --rounds 2"),
         ChecksPhase(("regressions",), "fix", 2),
     )
     assert workflow.checkpoints_around_implement() == (("ticket-info",), ("regressions",))
+
+
+def test_the_phase_kinds_give_the_same_phases_as_the_earlier_forms(tmp_path: Path) -> None:
+    loaded = settings(
+        tmp_path,
+        projects={"LPD": {"workflows": {"Bug": {**BUG, "pipeline": "kinds"}}}},
+        pipelines={
+            "earlier": [
+                "plan",
+                "plan_review",
+                "implement",
+                {"code_review": "/code-review-loop --rounds 2"},
+                {"checks": ["regressions"]},
+            ],
+            "kinds": [
+                {"agent": "plan"},
+                {"approval": "plan"},
+                {"agent": "implement"},
+                {"command": " /code-review-loop --rounds 2 "},
+                {"command": "/pr-check"},
+                {"checks": ["regressions"]},
+            ],
+        },
+    )
+    workflow = WorkflowResolver(loaded).resolve("LPD", "Bug")
+
+    assert workflow is not None
+    assert workflow.plan_review is True
+    assert workflow.phases == (
+        "plan",
+        "plan_review",
+        "implement",
+        CommandPhase("/code-review-loop --rounds 2"),
+        CommandPhase("/pr-check"),
+        ChecksPhase(("regressions",)),
+    )
+    assert loaded.pipeline("earlier") == workflow.phases[:4] + workflow.phases[5:]
 
 
 def test_without_a_pipeline_plan_review_gives_the_phases(tmp_path: Path) -> None:
@@ -179,12 +216,14 @@ def test_without_a_pipeline_plan_review_gives_the_phases(tmp_path: Path) -> None
         (["review", "implement"], "Input should be"),
         (["implement", {"checks": []}], "at least 1 item"),
         (["implement", {"checks": ["a"], "rounds": 0}], "greater than or equal to 1"),
-        ([{"code_review": "/review"}, "implement"], "code_review must come after the implement"),
-        (
-            ["implement", {"code_review": "/a"}, {"code_review": "/b"}],
-            "code_review is in the pipeline more than once",
-        ),
+        ([{"code_review": "/review"}, "implement"], "command phase must come after the implement"),
+        ([{"command": "/review"}, "implement"], "command phase must come after the implement"),
         (["implement", {"code_review": ""}], "at least 1 character"),
+        (["implement", {"command": ""}], "at least 1 character"),
+        ([{"agent": "review"}, "implement"], "Input should be"),
+        ([{"approval": "implement"}, "implement"], "Input should be"),
+        ([{"agent": "implement"}, "implement"], "implement is in the pipeline more than once"),
+        ([{"agent": "plan"}, "implement"], "plan and plan_review go together"),
     ],
 )
 def test_a_wrong_pipeline_is_rejected(tmp_path: Path, pipeline: list[object], error: str) -> None:
