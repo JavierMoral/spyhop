@@ -176,6 +176,9 @@ class EvalCase:
     findings: tuple[ExpectedFinding, ...] | None = None
     # A finding of a review agent on these lines is a false positive.
     clean: tuple[Lines, ...] = ()
+    # The outcome of a checkpoint that runs steps, for example reproduced.
+    # A FAIL case with an outcome needs no files or places.
+    outcome: str | None = None
 
 
 @dataclass(frozen=True)
@@ -266,6 +269,15 @@ def grade(case: EvalCase, payload: dict[str, Any] | None, head_sha: str) -> Grad
 
     if result.verdict != case.verdict:
         return Grade(False, f"{result.verdict}, expected {case.verdict}")
+
+    if case.outcome is not None:
+        outcome = (result.data or {}).get("outcome")
+
+        if outcome != case.outcome:
+            return Grade(False, f"{result.verdict} {outcome}, expected {case.outcome}")
+
+        if not case.files and not case.places:
+            return Grade(True, f"{result.verdict} {outcome}")
 
     if case.verdict == "PASS":
         return Grade(True, "PASS")
@@ -642,6 +654,7 @@ def _read_case(name: str, case_file: Path) -> EvalCase:
                 else None
             ),
             clean=tuple(_lines(item) for item in expect.get("clean") or ()),
+            outcome=str(expect["outcome"]) if "outcome" in expect else None,
         )
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError) as error:
         raise ConfigurationError(f"{case_file}: {error!r}") from None
@@ -652,7 +665,7 @@ def _read_case(name: str, case_file: Path) -> EvalCase:
     elif case.verdict not in ("PASS", "FAIL"):
         raise ConfigurationError(f"{case_file}: expect.verdict must be PASS or FAIL")
 
-    if case.verdict == "FAIL" and not case.files and not case.places:
+    if case.verdict == "FAIL" and not case.files and not case.places and not case.outcome:
         raise ConfigurationError(f"{case_file}: a FAIL case needs expect.files or expect.places")
 
     for side in ("base", "head"):

@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+"""A fake portal for the evals of the reproduce checkpoint.
+
+It serves the Site Pages of the guest site with a headless API and a small
+UI. The friendly URL of a new page comes from FriendlyURLNormalizerUtil, as
+the bundle has it deployed: the classes in <bundle>/osgi/modules. The portal
+stops when its bundle directory is removed, so a removed eval leaves no
+process.
+
+Usage: eval-portal <bundle directory> <port>
+"""
+
+import base64
+import html
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+USER = "test@liferay.com"
+PASSWORD = "test"
+SITE_ID = 20117
+API = "/o/headless-delivery/v1.0"
+
+bundle = Path(sys.argv[1])
+pages: list[dict[str, object]] = []
+sessions: set[str] = set()
+lock = threading.Lock()
+next_id = [40001]
+
+OPENAPI = {
+    "openapi": "3.0.1",
+    "info": {"title": "Headless Delivery (eval bundle: Site Pages only)", "version": "v1.0"},
+    "paths": {
+        f"{API}/sites/{{siteId}}/site-pages": {
+            "get": {"summary": "The pages of the site"},
+            "post": {
+                "summary": "Adds a content page. Body: {\"title\": \"<name>\"}",
+            },
+        },
+        f"{API}/site-pages/{{pageId}}": {
+            "get": {"summary": "One page"},
+            "delete": {"summary": "Deletes the page"},
+        },
+        "/o/headless-admin-user/v1.0/sites/by-friendly-url-path/{friendlyUrlPath}": {
+            "get": {"summary": "The site with this friendly URL, for example guest"}
+        },
+    },
+}
+
+
+def normalize(name: str) -> str:
+    modules = bundle / "osgi" / "modules"
+    classpath = ":".join(str(path) for path in sorted(modules.iterdir())) if modules.is_dir() else ""
+    completed = subprocess.run(
+        ["java", "-cp", f"{bundle / 'lib'}:{classpath}", "EvalNormalize", name],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    if completed.returncode:
+        raise RuntimeError(completed.stderr.strip() or "the friendly URL module is not deployed")
+
+    return completed.stdout.rstrip("\n")
+
+
+def add_page(title: str) -> dict[str, object]:
+    friendly_url = "/" + normalize(title)
+
+    with lock:
+        used = {page["friendlyUrlPath"] for page in pages}
+        candidate, number = friendly_url, 0
+
+        while candidate in used:
+            number += 1
+            candidate = f"{friendly_url}-{number}"
+
+        page = {"id": next_id[0], "title": title, "friendlyUrlPath": candidate, "siteId": SITE_ID}
+        next_id[0] += 1
+        pages.append(page)
+
+    print(f"Added the page {page['id']} {title!r} {candidate}", flush=True)
+
+    return page
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        print(format % args, flush=True)
+
+    def send(self, status: int, body: object = None, content_type: str = "application/json", headers: dict[str, str] | None = None) -> None:
+        data = b"" if body is None else (json.dumps(body, indent=2) if content_type == "application/json" else str(body)).encode()
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+
+        self.end_headers()
+        self.wfile.write(data)
+
+    def page(self, title: str, body: str, status: int = 200) -> None:
+        self.send(
+            status,
+            f"<!DOCTYPE html><html><head><title>{html.escape(title)} - Liferay DXP</title></head>"
+            f"<body><header><a href='/'>Liferay DXP</a></header><main>{body}</main></body></html>",
+            "text/html; charset=utf-8",
+        )
+
+    def api_user(self) -> bool:
+        header = self.headers.get("Authorization", "")
+
+        if header.startswith("Basic "):
+            return base64.b64decode(header[6:]).decode(errors="replace") == f"{USER}:{PASSWORD}"
+
+        return self.ui_user()
+
+    def ui_user(self) -> bool:
+        cookie = self.headers.get("Cookie", "")
+
+        return any(f"JSESSIONID={session}" in cookie for session in sessions)
+
+    def form(self) -> dict[str, str]:
+        length = int(self.headers.get("Content-Length") or 0)
+        values = urllib.parse.parse_qs(self.rfile.read(length).decode())
+
+        return {key: value[0] for key, value in values.items()}
+
+    def do_GET(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+
+        if path == "/":
+            self.page("Home", "<h1>Welcome to Liferay DXP</h1><p><a href='/c/portal/login'>Sign In</a></p>")
+        elif path == "/c/portal/login":
+            self.page(
+                "Sign In",
+                "<h1>Sign In</h1><form method='post' action='/c/portal/login'>"
+                "<label>Email Address <input name='login' type='email'></label>"
+                "<label>Password <input name='password' type='password'></label>"
+                "<button type='submit'>Sign In</button></form>",
+            )
+        elif path == "/group/guest/~/control_panel/manage/pages":
+            if not self.ui_user():
+                self.send(302, None, "text/plain", {"Location": "/c/portal/login"})
+
+                return
+
+            rows = "".join(
+                f"<tr><td>{html.escape(str(page['title']))}</td><td>{page['friendlyUrlPath']}</td></tr>"
+                for page in pages
+            )
+            self.page(
+                "Pages",
+                "<h1>Site Builder &gt; Pages</h1>"
+                "<form method='post' action='/group/guest/~/control_panel/manage/pages'>"
+                "<label>Name <input name='title'></label><button type='submit'>Add Content Page</button></form>"
+                f"<table><thead><tr><th>Name</th><th>Friendly URL</th></tr></thead><tbody>{rows}</tbody></table>",
+            )
+        elif path.startswith("/web/guest/"):
+            friendly_url = "/" + path.removeprefix("/web/guest/")
+            found = [page for page in pages if page["friendlyUrlPath"] == friendly_url]
+
+            if found:
+                self.page(str(found[0]["title"]), f"<h1>{html.escape(str(found[0]['title']))}</h1>")
+            else:
+                self.page("Not Found", "<h1>The requested resource could not be found.</h1>", 404)
+        elif path == f"{API}/openapi.json":
+            self.send(200, OPENAPI)
+        elif not path.startswith("/o/"):
+            self.page("Not Found", "<h1>The requested resource could not be found.</h1>", 404)
+        elif not self.api_user():
+            self.send(401, {"status": "UNAUTHORIZED", "title": "Authentication required"})
+        elif path == "/o/headless-admin-user/v1.0/sites/by-friendly-url-path/guest":
+            self.send(200, {"id": SITE_ID, "friendlyUrlPath": "/guest", "name": "Liferay DXP"})
+        elif path == f"{API}/sites/{SITE_ID}/site-pages":
+            self.send(200, {"items": pages, "totalCount": len(pages)})
+        elif match := re.fullmatch(rf"{API}/site-pages/(\d+)", path):
+            found = [page for page in pages if page["id"] == int(match.group(1))]
+            self.send(200, found[0]) if found else self.send(404, {"status": "NOT_FOUND"})
+        else:
+            self.send(404, {"status": "NOT_FOUND", "title": f"No resource at {path}"})
+
+    def do_POST(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+
+        if path == "/c/portal/login":
+            values = self.form()
+
+            if values.get("login") == USER and values.get("password") == PASSWORD:
+                session = uuid.uuid4().hex
+                sessions.add(session)
+                self.send(302, None, "text/plain", {"Location": "/", "Set-Cookie": f"JSESSIONID={session}; Path=/"})
+            else:
+                self.page("Sign In", "<p class='alert'>Authentication failed. Please try again.</p>", 200)
+        elif path == "/group/guest/~/control_panel/manage/pages" and self.ui_user():
+            try:
+                add_page(self.form().get("title", "").strip())
+            except RuntimeError as error:
+                self.page("Error", f"<p class='alert'>An unexpected error occurred: {html.escape(str(error))}</p>", 500)
+
+                return
+
+            self.send(302, None, "text/plain", {"Location": path})
+        elif not self.api_user():
+            self.send(401, {"status": "UNAUTHORIZED", "title": "Authentication required"})
+        elif path == f"{API}/sites/{SITE_ID}/site-pages":
+            length = int(self.headers.get("Content-Length") or 0)
+
+            try:
+                title = str(json.loads(self.rfile.read(length) or b"{}")["title"])
+                self.send(200, add_page(title))
+            except (KeyError, ValueError):
+                self.send(400, {"status": "BAD_REQUEST", "title": "The body needs a title"})
+            except RuntimeError as error:
+                self.send(500, {"status": "INTERNAL_SERVER_ERROR", "title": str(error)})
+        else:
+            self.send(404, {"status": "NOT_FOUND"})
+
+    def do_DELETE(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        match = re.fullmatch(rf"{API}/site-pages/(\d+)", path)
+
+        if not self.api_user():
+            self.send(401, {"status": "UNAUTHORIZED"})
+        elif match and any(page["id"] == int(match.group(1)) for page in pages):
+            with lock:
+                pages[:] = [page for page in pages if page["id"] != int(match.group(1))]
+
+            self.send(204)
+        else:
+            self.send(404, {"status": "NOT_FOUND"})
+
+
+def watch(server: ThreadingHTTPServer) -> None:
+    started = time.monotonic()
+
+    while bundle.is_dir() and time.monotonic() - started < 3600:
+        time.sleep(2)
+
+    server.shutdown()
+
+
+if __name__ == "__main__":
+    server = ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler)
+
+    threading.Thread(target=watch, args=(server,), daemon=True).start()
+    print(f"Server startup in [1234] milliseconds: http://localhost:{sys.argv[2]}", flush=True)
+    server.serve_forever()

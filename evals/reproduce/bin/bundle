@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""The portal bundle of the worktree, for the evals of the reproduce checkpoint.
+
+The bundle is in ../bundles, next to the worktree. `bundle start` creates it
+the first time from the commit at HEAD, as the worktree script does, and starts
+the portal. `bundle stop` stops it, and `bundle status` gives its URL.
+"""
+
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+
+
+def top() -> Path:
+    output = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True)
+
+    return Path(output.stdout.strip())
+
+
+BUNDLE = top().parent / "bundles"
+
+
+def compile_module(module: Path, sources: list[Path], output: Path) -> None:
+    output.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["javac", "-nowarn", "-d", str(output), "-sourcepath", ":".join(str(s) for s in sources),
+         *(str(path) for path in (module / "src/main/java").rglob("*.java"))],
+        check=True,
+    )
+
+
+def create() -> None:
+    print(f"Creating the bundle {BUNDLE} from HEAD")
+
+    with tempfile.TemporaryDirectory() as temporary:
+        archive = Path(temporary) / "head.tar"
+        subprocess.run(["git", "-C", str(top()), "archive", "-o", str(archive), "HEAD"], check=True)
+
+        with tarfile.open(archive) as tar:
+            tar.extractall(temporary, filter="data")
+
+        root = Path(temporary)
+        modules = [build.parent for build in root.glob("modules/**/build.gradle")]
+        sources = [module / "src/main/java" for module in modules]
+
+        for module in modules:
+            compile_module(module, sources, BUNDLE / "osgi" / "modules" / module.name)
+
+        properties = root / "portal-ext.properties"
+
+        if properties.is_file():
+            (BUNDLE / "portal-ext.properties").write_bytes(properties.read_bytes())
+
+    (BUNDLE / "lib").mkdir()
+    (BUNDLE / "logs").mkdir()
+    subprocess.run(["javac", "-d", str(BUNDLE / "lib"), str(TOOLS / "EvalNormalize.java")], check=True)
+
+
+def url() -> str | None:
+    port_file = BUNDLE / "port"
+
+    if not port_file.is_file():
+        return None
+
+    address = f"http://localhost:{port_file.read_text().split()[0]}"
+
+    try:
+        urllib.request.urlopen(address, timeout=2)
+    except OSError:
+        return None
+
+    return address
+
+
+def start() -> int:
+    if not BUNDLE.is_dir():
+        create()
+
+    if (address := url()) is not None:
+        print(f"The portal already runs: {address}")
+
+        return 0
+
+    log = BUNDLE / "logs" / "catalina.out"
+    properties = BUNDLE / "portal-ext.properties"
+
+    for line in properties.read_text().splitlines() if properties.is_file() else []:
+        if line.startswith("jdbc.default.url=") and "hsqldb" not in line:
+            message = (
+                f"ERROR [main][DialectDetector:115] Unable to connect to the database {line.split('=', 1)[1]}\n"
+                "com.mysql.cj.jdbc.exceptions.CommunicationsException: Communications link failure\n"
+                "Caused by: java.net.ConnectException: Connection refused\n"
+                "ERROR [main][StartupHelperUtil:72] The portal could not start\n"
+            )
+            log.write_text(message)
+            print(message + f"See {log}")
+
+            return 1
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    process = subprocess.Popen(
+        [str(TOOLS / "eval-portal"), str(BUNDLE), str(port)],
+        stdout=log.open("a"),
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    (BUNDLE / "port").write_text(f"{port} {process.pid}\n")
+
+    for _ in range(50):
+        if url() is not None:
+            print(f"Server startup. The portal runs on http://localhost:{port}. Log: {log}")
+
+            return 0
+
+        time.sleep(0.2)
+
+    print(f"The portal did not start. See {log}")
+
+    return 1
+
+
+def stop() -> int:
+    port_file = BUNDLE / "port"
+
+    if port_file.is_file():
+        try:
+            os.kill(int(port_file.read_text().split()[1]), signal.SIGTERM)
+        except (OSError, IndexError, ValueError):
+            pass
+
+        port_file.unlink()
+
+    print("The portal is stopped.")
+
+    return 0
+
+
+def status() -> int:
+    address = url()
+    print(f"The portal runs on {address}" if address else "The portal does not run.")
+
+    return 0 if address else 1
+
+
+if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    commands = {"start": start, "stop": stop, "status": status}
+
+    if command not in commands:
+        sys.exit("Usage: bundle start|stop|status")
+
+    sys.exit(commands[command]())

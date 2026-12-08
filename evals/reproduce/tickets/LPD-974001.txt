@@ -1,0 +1,17 @@
+# LPD-974001: The friendly URL of a page whose name has a dash between spaces has three dashes
+
+## Description
+
+Steps to reproduce:
+
+1. Go to Site Builder > Pages.
+2. Add a content page with the name "My - Page".
+3. Look at the friendly URL of the page.
+
+Expected result: the friendly URL is /my-page.
+
+Actual result: the friendly URL is /my---page.
+
+## Components
+
+Site Pages

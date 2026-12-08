@@ -14,6 +14,7 @@ from spyhop.application.evals import (
     REVIEW_SCHEMA,
     EvalCase,
     ExpectedFinding,
+    Grade,
     Lines,
     _programs,
     base_content,
@@ -396,6 +397,36 @@ def test_grade_needs_a_finding_at_each_expected_place(tmp_path: Path) -> None:
 
 def test_grade_fails_a_wrong_verdict() -> None:
     assert grade(FAIL_CASE, payload("PASS", []), HEAD).reason == "PASS, expected FAIL"
+
+
+def outcome_payload(verdict: str, outcome: str) -> dict[str, Any]:
+    result = payload(verdict, [{"severity": "high", "proof": 4, "file": "LPD-1", "summary": "x"}])
+
+    result["output"]["structured_output"]["outcome"] = outcome
+
+    if verdict == "PASS":
+        result["output"]["structured_output"]["findings"] = []
+
+    return result
+
+
+def test_load_cases_reads_a_fail_case_with_an_outcome_and_no_files(tmp_path: Path) -> None:
+    directory = write_case(
+        tmp_path, "blocked", PASS_YAML.replace("PASS", "FAIL") + "  outcome: blocked\n"
+    )
+
+    assert load_cases(tmp_path) == [
+        EvalCase("blocked", directory, "LPD-1", "LPD-1 Fix", "FAIL", outcome="blocked")
+    ]
+
+
+def test_grade_compares_the_outcome() -> None:
+    case = EvalCase("blocked", Path(), "LPD-1", "LPD-1 Fix", "FAIL", outcome="blocked")
+
+    assert grade(case, outcome_payload("FAIL", "blocked"), HEAD) == Grade(True, "FAIL blocked")
+    assert grade(case, outcome_payload("FAIL", "not_reproduced"), HEAD) == Grade(
+        False, "FAIL not_reproduced, expected blocked"
+    )
 
 
 def test_grade_fails_a_result_for_another_head() -> None:
