@@ -151,11 +151,16 @@ class StepRunner:
         return Poll("timeout", f"no result after {timeout}")
 
     async def stop_ended(self) -> None:
-        """Stops the units of the steps of the runs that ended, and marks
-        those steps as stopped."""
+        """Stops the turns of the runs that ended, and marks those steps as
+        stopped. A checkpoint is not stopped: an exclusive one changes the
+        worktree and restores it only at its end. It is marked as stopped
+        when its unit ends."""
 
         for row in self._rows.running_of_ended_runs():
-            if row.unit is not None:
+            if row.kind == "check":
+                if row.unit is not None and await self._is_active(row.unit):
+                    continue
+            elif row.unit is not None:
                 try:
                     await self._units.stop(row.unit)
                 except UnitError as error:
