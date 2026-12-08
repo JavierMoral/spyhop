@@ -66,9 +66,15 @@ from spyhop.infrastructure.service.systemd import WAKE_SIGNAL
 _log = logging.getLogger(__name__)
 
 
-async def run_daemon(settings: Settings, once: bool = False, database: Path | None = None) -> bool:
-    """Runs the daemon until a stop signal. Returns True when the Python code
-    of Spyhop changed, and the daemon must start again with it."""
+async def run_daemon(
+    settings: Settings,
+    once: bool = False,
+    database: Path | None = None,
+    code: CodeWatch | None = None,
+) -> bool:
+    """Runs the daemon until a stop signal. Returns True when ``code`` finds
+    a change of the Python code of Spyhop, and the daemon must start again
+    with it."""
 
     dry_run = settings.application.dry_run
     database = database or database_file(dry_run)
@@ -118,7 +124,6 @@ async def run_daemon(settings: Settings, once: bool = False, database: Path | No
         )
 
         stop, wake = _signal_events()
-        code = None if once else CodeWatch()
         loop = asyncio.get_running_loop()
         next_poll = loop.time()
         next_watch = next_poll
@@ -217,7 +222,7 @@ async def run_daemon(settings: Settings, once: bool = False, database: Path | No
             if once:
                 return False
 
-            if code is not None and code.changed():
+            if code is not None and await asyncio.to_thread(code.changed):
                 _log.info("The code of Spyhop changed; Spyhop starts again with it")
 
                 return True

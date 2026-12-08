@@ -64,6 +64,7 @@ from spyhop.infrastructure.persistence.repositories import (
     StepRunRepository,
     WorktreeRepository,
 )
+from spyhop.infrastructure.process.code_watch import CodeWatch
 from spyhop.infrastructure.process.units import SystemdUnits
 
 
@@ -86,7 +87,10 @@ def run(
         settings.application.dry_run = dry_run
 
     try:
-        restart = asyncio.run(run_daemon(settings, once=once))
+        # The code of the start is the code that this process loaded.
+
+        code = None if once else CodeWatch()
+        restart = asyncio.run(run_daemon(settings, once=once, code=code))
     except SpyhopError as error:
         logging.getLogger("spyhop").error("%s", error)
 
