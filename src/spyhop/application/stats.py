@@ -120,8 +120,8 @@ class Escapes:
 def escapes(
     runs: Sequence[AutomationRun], pr_events: Mapping[str, Sequence[tuple[str, datetime]]]
 ) -> Escapes:
-    """``pr_events``: the kind and the detection time of each event of the
-    pull requests of each worktree."""
+    """``pr_events``: the kind and the time of each event of the pull
+    requests of each worktree."""
 
     completed = [
         run for run in runs if run.status is RunStatus.COMPLETED and run.finished_at is not None

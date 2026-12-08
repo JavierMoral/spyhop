@@ -119,6 +119,12 @@ What a checkpoint depends on: `ticket`, `base`, `code` and `head`. A verdict is 
 **Stale verdict**:
 A verdict whose inputs changed since the checkpoint ran.
 
+**Accepted checkpoint**:
+A checkpoint whose last verdict in a checks phase is `FAIL` while the run goes past that phase, because a person accepted the failure with `spyhop accept`. `spyhop stats` counts them: a checkpoint that a person often accepts makes noise.
+
+**Escape**:
+A review of another person or a CI failure on a pull request of a completed run, after the run finished: a problem that the pipeline did not find. `spyhop stats` counts the completed runs with an escape, by the time of the event.
+
 ### Waits
 
 **Wait**:

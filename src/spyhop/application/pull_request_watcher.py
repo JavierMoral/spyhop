@@ -328,7 +328,9 @@ class PullRequestWatcher:
                 continue
 
             if told is None:
-                self._pull_requests.record_event(worktree.id, event.kind, event.key, silent)
+                self._pull_requests.record_event(
+                    worktree.id, event.kind, event.key, silent, event.at
+                )
 
                 if silent:
                     continue

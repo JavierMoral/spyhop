@@ -82,23 +82,29 @@ class PullRequestRepository:
         return None if row is None else row["delivered_at"] is not None
 
     def events(self, worktree_id: str) -> builtins.list[tuple[str, datetime]]:
-        """The kind and the detection time of each event of the pull requests
-        of the worktree."""
+        """The kind and the time of each event of the pull requests of the
+        worktree. An event recorded before Spyhop kept its time gives the
+        time when the watcher found it."""
 
         return [
-            (row["kind"], datetime.fromisoformat(row["detected_at"]))
+            (row["kind"], datetime.fromisoformat(row["at"]))
             for row in self._connection.execute(
-                "SELECT kind, detected_at FROM pr_events WHERE worktree_id = ?", (worktree_id,)
+                "SELECT kind, COALESCE(happened_at, detected_at) AS at FROM pr_events "
+                "WHERE worktree_id = ?",
+                (worktree_id,),
             )
         ]
 
-    def record_event(self, worktree_id: str, kind: str, key: str, delivered: bool) -> None:
+    def record_event(
+        self, worktree_id: str, kind: str, key: str, delivered: bool, happened_at: datetime
+    ) -> None:
         now = _to_text(self._now())
 
         self._connection.execute(
-            "INSERT OR IGNORE INTO pr_events (worktree_id, kind, key, detected_at, delivered_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (worktree_id, kind, key, now, now if delivered else None),
+            "INSERT OR IGNORE INTO pr_events "
+            "(worktree_id, kind, key, detected_at, delivered_at, happened_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (worktree_id, kind, key, now, now if delivered else None, _to_text(happened_at)),
         )
 
     def mark_delivered(self, worktree_id: str, kind: str, key: str) -> None:

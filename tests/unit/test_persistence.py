@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from spyhop.domain.enums import RunStatus, SessionStatus, WaitingReason, Worktre
 from spyhop.domain.models import ChecksPhase, CodeReviewPhase, OrcaWorktree
 from spyhop.infrastructure.persistence.database import _MIGRATIONS, connect, transaction
 from spyhop.infrastructure.persistence.repositories import (
+    PullRequestRepository,
     RunRepository,
     SessionRepository,
     StepRunRepository,
@@ -351,3 +353,17 @@ def test_the_pull_request_tables_are_new_and_keep_the_data(tmp_path: Path) -> No
 
     assert {"pull_requests", "pr_events"} <= tables
     assert run is not None and run.status is RunStatus.RUNNING
+
+
+def test_a_pull_request_event_keeps_its_own_time(tmp_path: Path) -> None:
+    connection = connect(tmp_path / "spyhop.db")
+    worktree = WorktreeRepository(connection).create(
+        "LPD-1", orca_worktree(), Path("/repo"), "master"
+    )
+    found = datetime(2026, 11, 2, 9, 0, tzinfo=UTC)
+    reviewed = datetime(2026, 11, 1, 18, 0, tzinfo=UTC)
+    pull_requests = PullRequestRepository(connection, now=lambda: found)
+
+    pull_requests.record_event(worktree.id, "review", "c1", False, reviewed)
+
+    assert pull_requests.events(worktree.id) == [("review", reviewed)]

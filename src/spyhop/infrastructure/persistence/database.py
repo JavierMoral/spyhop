@@ -408,6 +408,11 @@ _MIGRATIONS = [
     """
     ALTER TABLE step_runs ADD COLUMN boot_id TEXT;
     """,
+    # The time of the event itself, for example the time of a review, and not
+    # the time when the watcher found it. Older rows have only detected_at.
+    """
+    ALTER TABLE pr_events ADD COLUMN happened_at TEXT;
+    """,
 ]
 
 
