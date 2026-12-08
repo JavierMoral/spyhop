@@ -77,7 +77,10 @@ One `claude -p` invocation of an agent, in its Claude session. The kind of the t
 _Avoid_: "iteration", "call"
 
 **Step**:
-Work that Spyhop starts in its own **unit**: a **checkpoint** or a **turn**. Stored as a row of `step_runs`.
+Work that Spyhop starts in its own **unit**: a **checkpoint** or a **turn**. Stored as a row of `step_runs`. A step whose run ended while it ran is `STOPPED`: Spyhop stops its unit.
+
+**Usage limit**:
+The limit of the Claude account that stops `claude -p` at once. A step that a usage limit stops starts again after 15 minutes; its result does not count.
 _Avoid_: "job", "task"; see **pipeline step**
 
 **Unit**:
