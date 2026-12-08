@@ -220,6 +220,8 @@ def test_without_a_pipeline_plan_review_gives_the_phases(tmp_path: Path) -> None
         ([{"command": "/review"}, "implement"], "command phase must come after the implement"),
         (["implement", {"code_review": ""}], "at least 1 character"),
         (["implement", {"command": ""}], "at least 1 character"),
+        (["implement", {"command": "   "}], "at least 1 character"),
+        (["implement", {"code_review": " "}], "at least 1 character"),
         ([{"agent": "review"}, "implement"], "Input should be"),
         ([{"approval": "implement"}, "implement"], "Input should be"),
         ([{"agent": "implement"}, "implement"], "implement is in the pipeline more than once"),

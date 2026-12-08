@@ -14,6 +14,7 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -112,7 +113,7 @@ class CommandPhaseSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    command: str = Field(min_length=1)
+    command: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class CodeReviewPhaseSettings(BaseModel):
@@ -120,7 +121,7 @@ class CodeReviewPhaseSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    code_review: str = Field(min_length=1)
+    code_review: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 # The strings plan, plan_review and implement and code_review: are the
@@ -146,10 +147,10 @@ def _phase(item: PipelineItem) -> Phase:
         return "plan_review"
 
     if isinstance(item, CommandPhaseSettings):
-        return CommandPhase(item.command.strip())
+        return CommandPhase(item.command)
 
     if isinstance(item, CodeReviewPhaseSettings):
-        return CommandPhase(item.code_review.strip())
+        return CommandPhase(item.code_review)
 
     return ChecksPhase(tuple(item.checks), item.on_fail, item.rounds)
 
