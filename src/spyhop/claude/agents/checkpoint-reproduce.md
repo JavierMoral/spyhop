@@ -84,7 +84,8 @@ fields, and in the comments.
    clean. If `HEAD` is not `BASE`, run `git diff --name-status BASE HEAD`.
    The production files are the source files that are not tests: not under
    `/test/` or `/testIntegration/`, and not named `*Test`. Revert them with
-   `--worktree`, so that the index does not change:
+   `--worktree`, so that the index does not change. A renamed file (`R`)
+   counts as a deleted old path and an added new path:
    - Modified or deleted by the branch: `git restore --source=BASE --worktree -- <file>`.
    - Added by the branch: `mv <file> <file>.checkpoint-reproduce`.
 
