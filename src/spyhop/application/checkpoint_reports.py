@@ -3,6 +3,7 @@ JSON contract that `claude -p` follows, the report of each checkpoint and the
 table of the verdicts in the worktree."""
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -130,6 +131,24 @@ def read_output(output_file: Path) -> dict[str, Any] | None:
         return None
 
     return payload if isinstance(payload, dict) else None
+
+
+# The text of claude when a usage limit of the account stops the session, for
+# example "You've hit your 5-hour limit · resets 1pm (Europe/Madrid)".
+_USAGE_LIMIT = re.compile(r"hit your .*limit|usage limit", re.IGNORECASE)
+
+
+def usage_limit(payload: dict[str, Any] | None) -> str | None:
+    """The message of claude when a usage limit stopped the step, or None."""
+
+    output = (payload or {}).get("output")
+
+    if not isinstance(output, dict) or not output.get("is_error"):
+        return None
+
+    message = str(output.get("result") or "")
+
+    return message if _USAGE_LIMIT.search(message) else None
 
 
 def validate(payload: dict[str, Any] | None, expected_head: str) -> CheckpointResult:

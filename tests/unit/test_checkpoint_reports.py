@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from spyhop.application.checkpoint_reports import result_schema, validate
+from spyhop.application.checkpoint_reports import result_schema, usage_limit, validate
 
 HEAD = "a" * 40
 
@@ -183,3 +183,25 @@ def test_only_a_checkpoint_with_an_outcome_gets_the_outcome_and_the_criteria() -
     assert {"outcome", "criteria"} <= result_schema(True)["properties"].keys()
     assert result_schema(False)["properties"].keys() == {"verdict", "head", "commands", "findings"}
     assert result_schema(False)["additionalProperties"] is False
+
+
+@pytest.mark.parametrize(
+    ("output", "message"),
+    [
+        (
+            {"is_error": True, "result": "You've hit your 5-hour limit"},
+            "You've hit your 5-hour limit",
+        ),
+        (
+            {"is_error": True, "result": "Claude AI usage limit reached|1764849600"},
+            "Claude AI usage limit reached|1764849600",
+        ),
+        ({"is_error": True, "result": "Prompt is too long"}, None),
+        ({"is_error": False, "result": "the limit of the page size"}, None),
+        (None, None),
+    ],
+)
+def test_a_usage_limit_is_only_an_error_that_names_the_limit(
+    output: dict[str, Any] | None, message: str | None
+) -> None:
+    assert usage_limit({"exit_code": 1, "output": output}) == message

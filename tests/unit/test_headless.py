@@ -284,6 +284,30 @@ async def test_a_turn_whose_unit_stopped_in_an_earlier_boot_starts_it_again(
     assert harness.run(run.id).restarts == 0
 
 
+async def test_a_turn_that_a_usage_limit_stops_starts_again_later(tmp_path: Path) -> None:
+    harness, run, _ = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+    limit = {"is_error": True, "num_turns": 0, "result": "You've hit your 5-hour limit"}
+
+    end_turn(first, limit)
+    harness.units.inactive.add(str(first.unit))
+    await harness.supervisor.supervise()
+
+    [first] = turns(harness)
+
+    assert first.status == "RUNNING" and not first.output_file.exists()
+    assert harness.run(run.id).restarts == 0
+
+    harness.clock.advance(timedelta(minutes=16))
+    await harness.supervisor.supervise()
+
+    [again] = turns(harness)
+
+    assert again.status == "RUNNING"
+    assert len([unit for unit in harness.units.started if unit["unit"] == first.unit]) == 2
+    assert harness.run(run.id).restarts == 0
+
+
 async def test_a_turn_whose_unit_stopped_without_a_result_continues_at_once(
     tmp_path: Path,
 ) -> None:
