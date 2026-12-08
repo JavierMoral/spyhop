@@ -105,6 +105,14 @@ def test_the_task_tells_which_checkpoints_run_before_and_after(tmp_path: Path) -
     assert "## Review" not in task
 
 
+@pytest.mark.parametrize("prompt", ["bug_fix.md", "feature.md", "technical_task.md"])
+def test_each_task_tells_how_to_debug_the_bundle(tmp_path: Path, prompt: str) -> None:
+    task = builder(tmp_path).render_task(ticket(), workflow(prompt=prompt))
+
+    assert "### Depuración" in task
+    assert "jdb -attach localhost:<puerto JPDA>" in task
+
+
 def test_task_lists_the_ancestors_and_how_to_read_them(tmp_path: Path) -> None:
     task = builder(tmp_path).render_task(ticket(), workflow())
 

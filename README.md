@@ -313,7 +313,9 @@ copy it from [`src/spyhop/templates/`](src/spyhop/templates/) to
 workflow's `prompt` can also name a new template. `spyhop doctor` lists the
 templates that you changed. `feature.md` and `technical_task.md` include
 `dependencies.md` and `red_green_tests.md`: a change to one of these two goes
-to both workflows.
+to both workflows. `bug_fix.md`, `feature.md` and `technical_task.md` include
+`debugging.md`, which tells the agent how to use the logs, the Gogo shell and
+`jdb` with the bundle of the worktree.
 
 ### Pipelines and checkpoints
 

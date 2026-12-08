@@ -7,3 +7,5 @@ Nueva funcionalidad:
 {% include "dependencies.md" %}
 
 {% include "red_green_tests.md" %}
+
+{% include "debugging.md" %}

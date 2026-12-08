@@ -20,3 +20,5 @@ Corrección de un bug:
   del código que ejerce. El test usa la reproducción del ticket.
 - Añade un test que falle sin la corrección y pase con ella.
 - Haz el cambio mínimo que corrige la causa, no solo el síntoma.
+
+{% include "debugging.md" %}

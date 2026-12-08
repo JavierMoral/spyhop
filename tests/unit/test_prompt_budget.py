@@ -34,6 +34,7 @@ BUDGETS = {
     "claude/agents/custom-pr-reviewer.md": 7050,
     "claude/skills/code-review-loop/SKILL.md": 5100,
     "templates/bug_fix.md": 300,
+    "templates/debugging.md": 200,
     "templates/dependencies.md": 250,
     "templates/feature.md": 50,
     "templates/fix.md": 400,
