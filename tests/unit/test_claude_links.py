@@ -69,4 +69,4 @@ def test_the_bundled_checkpoints_give_the_example_pipelines(tmp_path: Path) -> N
 
     checks = _check_checkpoints(load_settings(config_file), bundled_claude_dir() / "agents")
 
-    assert [check.level for check in checks] == [Level.OK, Level.OK]
+    assert [check.level for check in checks] == [Level.OK, Level.OK, Level.OK]

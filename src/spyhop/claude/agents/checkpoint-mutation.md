@@ -94,6 +94,9 @@ the code without them.
       and the actual result. Find the value that is different between the
       expected result and the actual result, for example a field, a return
       value, a text, or a row. This value is the discriminating state.
+    - A ticket without an actual result, for example a story, gives
+      acceptance criteria. Then take each criterion as an expected result,
+      and the behavior at `BASE` as the actual result.
     - In each test method, find its start state, its input, and its
       assertions.
     - Give a medium finding when no assertion of a test method checks the

@@ -50,7 +50,7 @@ projects:
         trigger_statuses: ["In Development"]
         repository: main
         prompt: feature.md
-        plan_review: true
+        pipeline: feature
       Task:
         name: technical_task
         trigger_statuses: ["In Progress"]
@@ -72,6 +72,17 @@ pipelines:                        # checkpoints are subagents in
     - checks: [format, regressions, verify-fix, mutation, variants, security,
                silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
+      rounds: 3
+  feature:
+    - checks: [ticket-info]          # the acceptance criteria are clear
+      on_fail: human
+    - plan
+    - plan_review
+    - implement
+    # - code_review: /code-review-loop --rounds 2
+    - checks: [format, regressions, mutation, security, silent-failures,
+               plan-alignment, acceptance-criteria]
+      on_fail: fix
       rounds: 3
   technical_task:
     - implement

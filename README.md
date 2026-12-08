@@ -311,7 +311,9 @@ Spyhop writes the instructions for the agents from templates. To change one,
 copy it from [`src/spyhop/templates/`](src/spyhop/templates/) to
 `~/.config/spyhop/templates/` with the same name, and edit the copy. A
 workflow's `prompt` can also name a new template. `spyhop doctor` lists the
-templates that you changed.
+templates that you changed. `feature.md` and `technical_task.md` include
+`dependencies.md` and `red_green_tests.md`: a change to one of these two goes
+to both workflows.
 
 ### Pipelines and checkpoints
 
