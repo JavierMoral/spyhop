@@ -106,11 +106,11 @@ class WorkRunner:
 
         await self._steps.stop_ended()
 
-    def last_session(self, run_id: str, name: str) -> str | None:
-        """The Claude session of the last turn of the agent ``name`` in the
-        run ``run_id``."""
+    def last_session(self, run_id: str, *names: str) -> str | None:
+        """The Claude session of the last turn of one of the agents ``names``
+        in the run ``run_id``."""
 
-        return self._rows.last_session(run_id, name)
+        return self._rows.last_session(run_id, *names)
 
     def in_plan_chat(self, run_id: str) -> bool:
         """Whether a person talks with the plan session of the run in

@@ -146,13 +146,14 @@ class StepRunRepository:
 
         return _to_step_run(row) if row else None
 
-    def last_session(self, run_id: str, name: str) -> str | None:
-        """The Claude session of the last turn of the agent ``name``."""
+    def last_session(self, run_id: str, *names: str) -> str | None:
+        """The Claude session of the last turn of one of the agents ``names``."""
 
+        marks = ", ".join("?" * len(names))
         row = self._connection.execute(
-            "SELECT session_id FROM step_runs WHERE run_id = ? AND kind = 'work' AND name = ? "
-            "ORDER BY rowid DESC LIMIT 1",
-            (run_id, name),
+            "SELECT session_id FROM step_runs WHERE run_id = ? AND kind = 'work' "
+            f"AND name IN ({marks}) ORDER BY rowid DESC LIMIT 1",
+            (run_id, *names),
         ).fetchone()
 
         return row["session_id"] if row else None

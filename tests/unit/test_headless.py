@@ -282,6 +282,35 @@ async def test_a_review_without_the_session_starts_a_new_one(tmp_path: Path) -> 
     assert "su sesión ya no existe" in prompt_file(again).read_text()
 
 
+async def test_the_next_command_phase_resumes_the_new_session_of_the_last_one(
+    tmp_path: Path,
+) -> None:
+    harness, run, worktree = await implementing(
+        tmp_path, "implement", {"command": "/code-review-loop"}, {"command": "/pr-check"}
+    )
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree)
+    await harness.supervisor.supervise()
+
+    [_, review] = turns(harness)
+
+    end_turn(review, {"is_error": True, "subtype": "error_during_execution", "num_turns": 0})
+    await harness.supervisor.supervise()
+
+    [_, _, again] = turns(harness)
+
+    done(again, worktree)
+    await harness.supervisor.supervise()
+
+    [*_, check] = turns(harness)
+
+    assert harness.run(run.id).phase == 2
+    assert check.session_id == again.session_id != first.session_id
+    assert "--resume" in unit_of(harness, check)
+
+
 async def test_a_turn_without_a_result_in_time_stops_and_continues(tmp_path: Path) -> None:
     harness, run, _ = await implementing(tmp_path, "implement")
     [first] = turns(harness)

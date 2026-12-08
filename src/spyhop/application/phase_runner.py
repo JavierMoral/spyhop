@@ -149,9 +149,9 @@ class PhaseRunner:
             await self.checks(run, worktree, workflow)
         elif isinstance(phase, CommandPhase):
             # A turn of the implementation session, which knows why it made
-            # each choice.
+            # each choice. A command phase can continue it in a new session.
 
-            session_id = self._work.last_session(run.id, "implement")
+            session_id = self._work.last_session(run.id, "implement", "code_review")
 
             await self.start_turn(
                 run,
@@ -368,7 +368,7 @@ class PhaseRunner:
         """A turn of the implementation session, in the checks phase, fixes
         the findings."""
 
-        session_id = self._work.last_session(run.id, "implement")
+        session_id = self._work.last_session(run.id, "implement", "code_review")
 
         await self.start_turn(
             run,
