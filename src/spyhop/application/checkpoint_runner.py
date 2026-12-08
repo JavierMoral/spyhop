@@ -381,7 +381,17 @@ class CheckRunner:
 
             await self._record(row, run, worktree, workflow, result)
         elif poll.state == "unstarted":
-            await self._start_unit(row, run, worktree, workflow)
+            # A usage limit or a restart of the machine can stop an exclusive
+            # checkpoint before it restores the worktree.
+
+            left = await self._left_changes(row, worktree)
+
+            if left is not None:
+                await self._record(
+                    row, run, worktree, workflow, CheckpointResult("FAIL", left, None)
+                )
+            else:
+                await self._start_unit(row, run, worktree, workflow)
         elif poll.state == "timeout":
             await self._record(
                 row, run, worktree, workflow, CheckpointResult("FAIL", poll.message, None)
@@ -406,16 +416,26 @@ class CheckRunner:
                 result.data,
             )
 
-        left = await asyncio.to_thread(changes, worktree.path)
+        left = await self._left_changes(row, worktree)
 
-        if left:
-            return CheckpointResult(
-                "FAIL",
-                "the checkpoint left uncommitted changes in the worktree: " + "; ".join(left[:10]),
-                result.data,
-            )
+        if left is not None:
+            return CheckpointResult("FAIL", left, result.data)
 
         return result
+
+    async def _left_changes(self, row: StepRun, worktree: Worktree) -> str | None:
+        """The changes that an exclusive checkpoint left in the worktree, or
+        None."""
+
+        if self._planner.read(row.name).mode != "exclusive":
+            return None
+
+        left = await asyncio.to_thread(changes, worktree.path)
+
+        if not left:
+            return None
+
+        return "the checkpoint left uncommitted changes in the worktree: " + "; ".join(left[:10])
 
     async def _record(
         self,

@@ -13,3 +13,4 @@ When the result of a step is an error whose text names a usage limit, the result
 - During a limit, Spyhop tries each step again every 15 minutes. Each try ends at once.
 - Spyhop does not read the reset time from the text, because its form can change.
 - Other errors of `claude -p` are results, as before.
+- A limit can stop an exclusive checkpoint before it restores the worktree. Then the checkpoint does not start again on the changed worktree: it gets a `FAIL` that lists the changes, as after a restart of the machine.

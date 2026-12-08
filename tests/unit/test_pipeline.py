@@ -159,6 +159,33 @@ async def test_checks_before_the_plan_run_without_an_agent_and_then_start_it(
     assert git(worktree.path, "status", "--porcelain") == ""
 
 
+async def test_the_checkpoint_of_a_run_that_ended_ends_before_it_is_stopped(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+
+    [row] = running(harness, run)
+
+    harness.runs.mark_failed(run.id, "marked as failed by a person")
+    await harness.supervisor.supervise()
+
+    still = harness.checkpoint_runs.get(row.id)
+
+    assert still is not None and still.status == "RUNNING"
+    assert harness.units.stopped == []
+
+    harness.units.inactive.add(str(row.unit))
+    await harness.supervisor.supervise()
+
+    stopped = harness.checkpoint_runs.get(row.id)
+
+    assert stopped is not None and stopped.status == "STOPPED"
+    assert harness.units.stopped == []
+
+
 async def test_checks_wait_for_jira_without_a_person_when_it_does_not_answer(
     tmp_path: Path,
 ) -> None:
@@ -509,6 +536,29 @@ async def test_an_exclusive_check_that_leaves_changes_fails_and_blocks_the_next_
         "the checkpoint left uncommitted changes in the worktree:  M App.java"
     )
     assert threads and threading.main_thread() not in threads
+
+
+async def test_an_exclusive_check_stopped_before_its_end_does_not_start_on_its_changes(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, "implement", {"checks": ["regressions", "mutation"]})
+    run, worktree, _ = await implemented(harness)
+    [row] = running(harness, run)
+
+    # A restart of the machine stops the checkpoint after it changed a file.
+
+    (worktree.path / "App.java").write_text("class App {}\n")
+    harness.connection.execute("UPDATE step_runs SET boot_id = 'earlier'")
+    harness.units.inactive.add(str(row.unit))
+    await harness.supervisor.supervise()
+
+    finished = harness.checkpoint_runs.get(row.id)
+
+    assert finished is not None and finished.verdict == "FAIL"
+    assert finished.detail == (
+        "the checkpoint left uncommitted changes in the worktree:  M App.java"
+    )
+    assert len([unit for unit in harness.units.started if unit["unit"] == row.unit]) == 1
 
 
 async def test_a_dirty_worktree_blocks_the_start_of_a_stage(
