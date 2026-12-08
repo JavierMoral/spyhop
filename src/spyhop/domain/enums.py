@@ -34,6 +34,10 @@ class WaitingReason(StrEnum):
     # Not a WAITING_FOR_HUMAN reason either: a preparing run whose worktree
     # script exited with TRY_AGAIN_EXIT_CODE. It runs again every cycle.
     WORKTREE_SCRIPT = "worktree_script"
+    # Not a WAITING_FOR_HUMAN reason either: a preparing run whose ticket
+    # is blocked by tickets that are not done (`is blocked by` or `depends
+    # on`). It resumes by itself when they are done.
+    BLOCKED_BY_TICKETS = "blocked_by_tickets"
 
 
 class WorktreeStatus(StrEnum):

@@ -61,6 +61,7 @@ class FakeTickets:
         self.hidden: set[str] = set()
         self.summaries: dict[str, str] = {}
         self.updated: dict[str, str] = {}
+        self.links: dict[str, list[dict[str, Any]]] = {}
 
     async def issue(self, issue_key: str, fields: list[str]) -> dict[str, Any]:
         self.calls.append(issue_key)
@@ -81,6 +82,7 @@ class FakeTickets:
                 "status": {"name": "In Progress"},
                 "parent": {"key": parent} if parent else None,
                 "updated": self.updated.get(issue_key, "2026-11-01T09:00:00.000+0000"),
+                "issuelinks": self.links.get(issue_key, []),
             },
         }
 

@@ -7,7 +7,12 @@ from spyhop.domain.models import JiraIssue, StatusChange, TicketDetails, TicketR
 
 SEARCH_FIELDS = ["assignee", "issuetype", "project", "status", "summary", "updated"]
 
-TICKET_FIELDS = ["issuetype", "parent", "status", "summary"]
+TICKET_FIELDS = ["issuelinks", "issuetype", "parent", "status", "summary"]
+
+# The inward descriptions of the JIRA links that make a ticket wait for the
+# linked ticket: "<ticket> is blocked by <linked ticket>".
+
+BLOCKING_LINKS = ("depends on", "is blocked by")
 
 ANCESTOR_FIELDS = ["issuetype", "parent", "summary"]
 
@@ -75,6 +80,27 @@ def to_ticket_details(
         status=(fields.get("status") or {}).get("name", ""),
         ancestors=ancestors,
     )
+
+
+def open_blockers(issue: dict[str, Any]) -> tuple[str, ...]:
+    """The keys of the tickets that block ``issue`` and are not done, each
+    with its status."""
+
+    blockers = []
+
+    for link in issue["fields"].get("issuelinks") or []:
+        inward = (link.get("type") or {}).get("inward", "")
+        linked = link.get("inwardIssue")
+
+        if linked is None or inward.lower() not in BLOCKING_LINKS:
+            continue
+
+        status = (linked.get("fields") or {}).get("status") or {}
+
+        if (status.get("statusCategory") or {}).get("key") != "done":
+            blockers.append(f"{linked['key']} ({status.get('name', '?')})")
+
+    return tuple(blockers)
 
 
 def to_ticket_ref(issue: dict[str, Any]) -> TicketRef:

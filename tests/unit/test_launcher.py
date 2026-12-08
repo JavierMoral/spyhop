@@ -217,6 +217,37 @@ async def test_a_stalled_agent_keeps_its_slot(harness: Harness) -> None:
     assert harness.run(other.id).status is RunStatus.DISCOVERED
 
 
+async def test_a_ticket_blocked_by_an_open_ticket_waits_without_a_worktree(
+    harness: Harness,
+) -> None:
+    run = harness.discover("LPD-1")
+    blocker = {
+        "type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
+        "inwardIssue": {
+            "key": "LPD-2",
+            "fields": {"status": {"name": "Open", "statusCategory": {"key": "new"}}},
+        },
+    }
+    harness.tickets.links["LPD-1"] = [blocker]
+
+    await harness.launcher.launch_pending()
+
+    assert harness.orca.created == []
+    assert harness.run(run.id).status is RunStatus.PREPARING
+    assert harness.run(run.id).waiting_reason is WaitingReason.BLOCKED_BY_TICKETS
+    assert "LPD-2 (Open)" in (harness.run(run.id).error_message or "")
+
+    blocker["inwardIssue"]["fields"]["status"] = {
+        "name": "Closed",
+        "statusCategory": {"key": "done"},
+    }
+
+    await harness.launcher.launch_pending()
+
+    assert harness.orca.created == ["LPD-1"]
+    assert harness.run(run.id).status is RunStatus.RUNNING
+
+
 async def test_run_whose_workflow_was_removed_fails(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
     run = harness.discover()

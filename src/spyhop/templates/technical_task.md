@@ -8,8 +8,9 @@ Tarea técnica:
 Comprueba las dependencias antes de planificar. Una dependencia que aparece a
 mitad de la implementación obliga a planificar de nuevo.
 
-- **Bloqueos declarados.** Si el ticket tiene enlaces `is blocked by` o
-  `depends on` a tickets que no están terminados, para. No escribas código.
+- **Bloqueos declarados.** Spyhop no arranca la run mientras el ticket tiene
+  enlaces `is blocked by` o `depends on` a tickets que no están terminados. Si
+  aparece un enlace de esos durante el trabajo, para. No escribas código.
   Anota los bloqueos en CLAUDE-PLAN.md.
 - **Requisitos no declarados.** Busca en el código las clases que piden los
   criterios de aceptación. Si falta la base que tienen que extender y un subtask

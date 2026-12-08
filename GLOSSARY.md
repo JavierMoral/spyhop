@@ -122,7 +122,7 @@ A verdict whose inputs changed since the checkpoint ran.
 ### Waits
 
 **Wait**:
-The `WAITING_FOR_HUMAN` status of a run, with a reason: `plan_review`, `agent_question`, `unknown_state`, `agent_stalled`, `checkpoints_missing`, `checkpoints_failed` or `checkpoints_stale`. A pending run can also wait for disk space or for its **worktree script**; it continues by itself. A wait holds no agent slot of `max_concurrent_agents`, except `agent_stalled`.
+The `WAITING_FOR_HUMAN` status of a run, with a reason: `plan_review`, `agent_question`, `unknown_state`, `agent_stalled`, `checkpoints_missing`, `checkpoints_failed` or `checkpoints_stale`. A pending run can also wait for disk space, for its **worktree script**, or for the tickets that block its ticket; it continues by itself. A wait holds no agent slot of `max_concurrent_agents`, except `agent_stalled`.
 _Avoid_: "block", "pause"
 
 **Snooze**:

@@ -40,7 +40,10 @@ What you do is in **bold**. Spyhop does the rest. Follow the run in its
 [supervisor session](#the-supervisor-session).
 
 1. **Move a ticket assigned to you to a start status in JIRA.** Spyhop creates
-   a worktree for the ticket and starts a plan agent.
+   a worktree for the ticket and starts a plan agent. If the ticket has
+   `is blocked by` or `depends on` links to tickets that are not done, the
+   run waits, without a worktree or an agent, and starts by itself when they
+   are done.
 2. The agent writes `CLAUDE-PLAN.md`, and the supervisor session gives you a
    summary of it. **Read the plan**, then tell the supervisor session to
    approve it, or give it the changes. Make sure that each change goes into

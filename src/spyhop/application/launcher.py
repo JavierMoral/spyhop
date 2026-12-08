@@ -50,6 +50,7 @@ from spyhop.domain.protocols import TicketGateway, WorktreeHost, ensure_ready
 from spyhop.infrastructure.jira.mapping import (
     ANCESTOR_FIELDS,
     TICKET_FIELDS,
+    open_blockers,
     parent_key,
     to_ticket_details,
     to_ticket_ref,
@@ -384,6 +385,17 @@ class AgentLauncher:
                 raise RunFailed(f"{issue_key} no longer exists or is not visible") from error
 
             raise
+
+        # Before the worktree and before the ancestors, so a blocked run costs
+        # one JIRA request in each cycle and no agent.
+
+        blockers = open_blockers(issue)
+
+        if blockers:
+            raise Waiting(
+                WaitingReason.BLOCKED_BY_TICKETS,
+                f"blocked by tickets that are not done: {', '.join(blockers)}",
+            )
 
         return to_ticket_details(issue, self._jira_settings.base_url, await self._ancestors(issue))
 
