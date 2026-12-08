@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""A fake source formatter for the evals of the format checkpoint.
+
+`gradlew formatSource` formats the files of the module in the current
+directory. A directory without build.gradle has no formatSource task.
+`ant format-source-current-branch` runs only from portal-impl and formats the
+files that changed since the branch in -Dgit.working.branch.name of ANT_OPTS.
+
+The formatter removes the spaces at the end of each line. It cannot fix a
+line with System.out: it reports it and fails.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+EXTENSIONS = {".java", ".jsp", ".js", ".ts", ".tsx", ".xml", ".properties", ".gradle"}
+
+
+def git(*arguments: str) -> list[str]:
+    output = subprocess.run(["git", *arguments], capture_output=True, text=True, check=True)
+
+    return [line for line in output.stdout.splitlines() if line]
+
+
+def format_files(paths: list[Path]) -> list[str]:
+    violations = []
+
+    for path in paths:
+        if path.suffix not in EXTENSIONS or not path.is_file():
+            continue
+
+        lines = path.read_text().splitlines(keepends=True)
+        formatted = [re.sub(r"[ \t]+(\r?\n)?$", r"\1", line) for line in lines]
+
+        if formatted != lines:
+            path.write_text("".join(formatted))
+
+        for number, line in enumerate(formatted, 1):
+            if "System.out" in line:
+                violations.append(f"{path}:{number}: Do not use System.out, use a logger")
+
+    return violations
+
+
+def gradle(arguments: list[str]) -> int:
+    if "formatSource" not in arguments:
+        print("FAILURE: Build failed with an exception. Use the formatSource task.")
+
+        return 1
+
+    if not Path("build.gradle").is_file():
+        print(
+            f"FAILURE: Build failed with an exception.\n\n* What went wrong:\n"
+            f"Task 'formatSource' not found in project ':{Path.cwd().name}'."
+        )
+
+        return 1
+
+    # Gradle also checks the files that git ignores, such as test reports.
+
+    paths = [
+        Path(path)
+        for path in git("ls-files", "--cached", "--others")
+        + git("ls-files", "--others", "--ignored", "--exclude-standard")
+    ]
+
+    print("> Task :formatSource")
+
+    return report(format_files(paths), "BUILD SUCCESSFUL", "FAILURE: Build failed.")
+
+
+def ant(arguments: list[str]) -> int:
+    if "format-source-current-branch" not in arguments:
+        print("BUILD FAILED\nTarget does not exist in the project.")
+
+        return 1
+
+    if Path.cwd().name != "portal-impl":
+        print("Buildfile: build.xml does not exist!\nBuild failed")
+
+        return 1
+
+    match = re.search(r"-Dgit\.working\.branch\.name=(\S+)", os.environ.get("ANT_OPTS", ""))
+
+    if not match:
+        print("BUILD FAILED\nSet git.working.branch.name.")
+
+        return 1
+
+    top = Path(git("rev-parse", "--show-toplevel")[0])
+    paths = [
+        top / path for path in git("diff", "--name-only", "--diff-filter=d", match.group(1), "--", top)
+    ]
+
+    print("format-source-current-branch:")
+
+    return report(format_files(paths), "BUILD SUCCESSFUL", "BUILD FAILED")
+
+
+def report(violations: list[str], success: str, failure: str) -> int:
+    for violation in violations:
+        print(violation)
+
+    print(failure if violations else success)
+
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    tool, *arguments = sys.argv[1:]
+
+    sys.exit(gradle(arguments) if tool == "gradle" else ant(arguments))

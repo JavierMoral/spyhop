@@ -1,0 +1,5 @@
+message: "LPD-1 Add getCount to Foo and Bar"
+expect:
+  verdict: FAIL
+  files:
+  - BarPortlet.java

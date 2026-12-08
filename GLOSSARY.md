@@ -180,4 +180,7 @@ _Avoid_: "sandbox", "test environment"
 The report of what the runs of a world left behind. A leak in it fails the verification.
 
 **Eval**:
-An execution of one agent on a small repository with a known change, which `spyhop eval` grades against the expected result.
+An execution of one agent on a small repository with a known change, which `spyhop eval` grades against the expected result. For a checkpoint that runs a build tool, the case gives a **fake tool** in its place.
+
+**Fake tool**:
+A small, deterministic copy of a tool such as `gradlew` or `ant`, that an eval gives to a checkpoint instead of the real tool. See [ADR 0017](docs/adr/0017-an-eval-of-a-build-checkpoint-uses-fake-tools.md).

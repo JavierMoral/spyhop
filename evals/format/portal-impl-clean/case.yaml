@@ -1,0 +1,3 @@
+message: "LPD-1 Add getCount to FooUtil"
+expect:
+  verdict: PASS

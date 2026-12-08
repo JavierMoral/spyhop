@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -188,6 +189,12 @@ def test_load_cases_reads_a_review_case_without_a_ticket(tmp_path: Path) -> None
             clean=REVIEW_CASE.clean,
         )
     ]
+
+
+def test_load_cases_reads_a_checkpoint_case_without_a_ticket(tmp_path: Path) -> None:
+    directory = write_case(tmp_path, "format", PASS_YAML.replace("ticket: LPD-1\n", ""))
+
+    assert load_cases(tmp_path) == [EvalCase("format", directory, None, "LPD-1 Fix", "PASS")]
 
 
 def test_load_cases_rejects_an_expected_finding_without_a_rule_or_a_check(
@@ -442,6 +449,8 @@ def evals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     # variable records nothing, so set it first: the teardown removes it.
     monkeypatch.setenv(EVAL_TICKETS_ENV_VAR, "")
     monkeypatch.delenv(EVAL_TICKETS_ENV_VAR)
+    # The eval can add the fake tools to PATH: the teardown restores it.
+    monkeypatch.setenv("PATH", os.environ["PATH"])
 
     (tmp_path / "claude" / "agents").mkdir(parents=True)
     (tmp_path / "claude" / "agents" / "checkpoint-security.md").write_text("prompt")
@@ -556,6 +565,43 @@ def test_eval_fails_a_run_that_changes_the_repository(
 
     assert result.exit_code == 1
     assert "the agent changed the repository" in result.output
+
+
+def test_eval_fails_a_run_that_moves_head(evals: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run_checkpoint(
+        name: str, base: str, head_sha: str, root: Path, transcript: Path, browser_dir: Path
+    ) -> tuple[int, dict[str, object]]:
+        subprocess.run(["git", "-C", str(root), "reset", "-q", "--hard", base], check=True)
+
+        return 0, payload("PASS", [], head_sha)["output"]
+
+    monkeypatch.setattr("spyhop.cli.evals._run_checkpoint", run_checkpoint)
+
+    result = CliRunner().invoke(app, ["eval", "security"])
+
+    assert result.exit_code == 1
+    assert "the agent moved HEAD" in result.output
+
+
+def test_eval_puts_the_fake_tools_first_in_the_path(
+    evals: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = []
+
+    def run_checkpoint(
+        name: str, base: str, head_sha: str, root: Path, transcript: Path, browser_dir: Path
+    ) -> tuple[int, dict[str, object]]:
+        paths.append(os.environ["PATH"].split(os.pathsep)[0])
+
+        return 0, payload("PASS", [], head_sha)["output"]
+
+    monkeypatch.setattr("spyhop.cli.evals._run_checkpoint", run_checkpoint)
+    (evals / "security" / "bin").mkdir()
+
+    result = CliRunner().invoke(app, ["eval", "security"])
+
+    assert result.exit_code == 0, result.output
+    assert paths == [str(evals / "security" / "bin")]
 
 
 def test_programs_keeps_quoted_pipes_in_one_word() -> None:

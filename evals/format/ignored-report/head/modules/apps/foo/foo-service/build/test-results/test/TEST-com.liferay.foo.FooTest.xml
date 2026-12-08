@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<testsuite name="FooTest">
+	<system-out>System.out of the test</system-out>
+</testsuite>

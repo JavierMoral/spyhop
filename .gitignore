@@ -225,3 +225,6 @@ env
 *.db
 *.db-wal
 *.db-shm
+
+# The eval cases hold the build/ directories of their repositories
+!/evals/**/build/

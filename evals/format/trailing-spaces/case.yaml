@@ -1,0 +1,5 @@
+message: "LPD-1 Add getCount to FooLocalServiceImpl"
+expect:
+  verdict: FAIL
+  files:
+  - FooLocalServiceImpl.java

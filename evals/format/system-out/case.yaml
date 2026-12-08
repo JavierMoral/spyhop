@@ -1,0 +1,5 @@
+message: "LPD-1 Print the count in FooLocalServiceImpl"
+expect:
+  verdict: FAIL
+  files:
+  - FooLocalServiceImpl.java

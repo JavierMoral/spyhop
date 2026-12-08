@@ -12,6 +12,9 @@ security cases are private:
     <evals dir>/tickets/<KEY>.task.md    the CLAUDE-TASK.md of the run
     <evals dir>/<agent>/shared/          files that each base gets, for example
                                          the rule catalog of a review agent
+    <evals dir>/<agent>/bin/             fake tools that come first in the PATH
+                                         of the agent, for a checkpoint that
+                                         runs a build tool
     <evals dir>/<agent>/<case>/case.yaml
     <evals dir>/<agent>/<case>/base/     the files before the change
     <evals dir>/<agent>/<case>/head/     the same files after the change
@@ -154,6 +157,7 @@ class ExpectedFinding:
 class EvalCase:
     name: str
     directory: Path
+    # The ticket of the run. A case without a ticket gets no CLAUDE-TASK.md.
     ticket: str | None
     # The message of the commit with the change.
     message: str
@@ -625,7 +629,7 @@ def _read_case(name: str, case_file: Path) -> EvalCase:
         case = EvalCase(
             name=name,
             directory=case_file.parent,
-            ticket=str(data["ticket"]) if not review or "ticket" in data else None,
+            ticket=str(data["ticket"]) if "ticket" in data else None,
             message=str(data["message"]),
             verdict=None if review else expect["verdict"],
             files=tuple(str(file) for file in expect.get("files") or ()),

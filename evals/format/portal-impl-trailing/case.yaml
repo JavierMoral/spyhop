@@ -1,0 +1,5 @@
+message: "LPD-1 Add getCount to FooUtil"
+expect:
+  verdict: FAIL
+  files:
+  - FooUtil.java

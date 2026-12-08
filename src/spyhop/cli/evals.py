@@ -32,7 +32,7 @@ from spyhop.cli.steps import _run_checkpoint
 from spyhop.config.paths import claude_agents_dir, database_file, eval_cases_dir, evals_dir
 from spyhop.domain.exceptions import SpyhopError
 from spyhop.infrastructure.claude_cli import run_agent
-from spyhop.infrastructure.git import has_changes
+from spyhop.infrastructure.git import has_changes, head
 from spyhop.infrastructure.persistence.database import connect
 from spyhop.infrastructure.persistence.repositories import ExecutionRepository
 
@@ -58,7 +58,9 @@ def eval_checkpoint(
     the agent there. The agent is checkpoint-<agent>.md when it exists, and
     its cases give the expected verdict. Otherwise the agent is <agent>.md,
     a review agent, and its cases give the expected findings. `spyhop
-    ticket` reads the tickets of <evals dir>/tickets, not JIRA. Each run adds
+    ticket` reads the tickets of <evals dir>/tickets, not JIRA. The bin/
+    directory of the cases, if any, comes first in the PATH, so the agent
+    runs its fake tools instead of the real ones. Each run adds
     a line with its consumption and its result to <evals dir>/metrics.jsonl,
     and the results go to <evals dir>/<agent>/results.
     Exits with 1 when a run fails."""
@@ -117,6 +119,11 @@ def eval_checkpoint(
     }
 
     os.environ[EVAL_TICKETS_ENV_VAR] = str(tickets_dir)
+    tools_dir = eval_cases_dir(checkpoint) / "bin"
+
+    if tools_dir.is_dir():
+        os.environ["PATH"] = f"{tools_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+
     settings = _load(None)
     executions = ExecutionRepository(connect(database_file(settings.application.dry_run)))
 
@@ -141,12 +148,12 @@ def eval_checkpoint(
 
                 with tempfile.TemporaryDirectory(prefix="worktree-") as temporary:
                     root = Path(temporary) / "portal"
-                    base, head = build_repository(eval_case, root, task)
+                    base, head_sha = build_repository(eval_case, root, task)
                     transcript = results_dir / f"{eval_case.name}-{number}.jsonl"
                     exit_code, result = (
                         run_agent(
                             checkpoint,
-                            review_prompt(base, head),
+                            review_prompt(base, head_sha),
                             REVIEW_SCHEMA,
                             root,
                             transcript,
@@ -155,7 +162,7 @@ def eval_checkpoint(
                         else _run_checkpoint(
                             checkpoint,
                             base,
-                            head,
+                            head_sha,
                             root,
                             transcript,
                             browser_dir=transcript.with_suffix(".browser"),
@@ -165,10 +172,12 @@ def eval_checkpoint(
 
                     if has_changes(root):
                         run_grade = Grade(False, "the agent changed the repository")
+                    elif head(root) != head_sha:
+                        run_grade = Grade(False, "the agent moved HEAD")
                     elif review:
                         run_grade = grade_review(eval_case, payload)
                     else:
-                        run_grade = grade(eval_case, payload, head)
+                        run_grade = grade(eval_case, payload, head_sha)
 
                 (results_dir / f"{eval_case.name}-{number}.json").write_text(json.dumps(payload))
 
