@@ -21,7 +21,10 @@ WORK_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "status": {"type": "string", "enum": ["done", "question"]},
-        "question": {"type": "string"},
+        "question": {
+            "type": "string",
+            "description": "Required with status question: the question for a person.",
+        },
         "summary": {"type": "string"},
         "tests": {
             "type": "array",
