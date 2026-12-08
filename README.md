@@ -344,9 +344,8 @@ projects:
 ```
 
 A `code_review` phase comes after `implement`, at most once. It runs its
-command over the commits of the implementation, before the checks after it.
-In an Orca run, the implementation agent runs the command itself, before it
-writes CLAUDE-RESULT.md, and the phase does nothing more.
+command over the commits of the implementation, before the checks after it,
+as a turn of the implementation session.
 
 When the run completes, Spyhop reads the ledger of `/code-review-loop` in the
 Git directory of the worktree. The message of the completed run gives each

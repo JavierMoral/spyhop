@@ -59,10 +59,7 @@ class ChecksPhase:
 @dataclass(frozen=True)
 class CodeReviewPhase:
     """A review of the commits of the implementation with ``command``, for
-    example /code-review-loop. In a headless run, it is a turn of the
-    implementation session. In an Orca run, the implementation agent runs
-    the command itself (the Review section of CLAUDE-TASK.md), so the phase
-    does nothing."""
+    example /code-review-loop. It is a turn of the implementation session."""
 
     command: str
 
