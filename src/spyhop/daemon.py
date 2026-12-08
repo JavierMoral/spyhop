@@ -299,6 +299,7 @@ def _agents(
         agent_states_dir=state_dir() / AGENT_STATES,
         board=orca,
         plan_review_status=settings.orca.plan_review_status,
+        max_concurrent_agents=settings.application.max_concurrent_agents,
         knowledge=KnowledgeWriter(
             StepRunRepository(connection),
             settings.knowledge.write_script,

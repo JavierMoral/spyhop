@@ -500,6 +500,7 @@ class Harness:
             agent_states_dir=self.agent_states_dir,
             board=self.orca,
             plan_review_status=PLAN_REVIEW,
+            max_concurrent_agents=self.config.application.max_concurrent_agents,
             now=self.clock,
         )
 

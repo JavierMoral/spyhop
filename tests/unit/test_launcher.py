@@ -206,6 +206,17 @@ async def test_busy_slots_hold_pending_runs(harness: Harness) -> None:
     assert harness.run(second.id).status is RunStatus.RUNNING
 
 
+async def test_a_stalled_agent_keeps_its_slot(harness: Harness) -> None:
+    run = harness.discover("LPD-1")
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+    harness.runs.mark_waiting(run.id, WaitingReason.AGENT_STALLED, "no output")
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is RunStatus.DISCOVERED
+
+
 async def test_run_whose_workflow_was_removed_fails(tmp_path: Path) -> None:
     harness = Harness(tmp_path)
     run = harness.discover()

@@ -77,6 +77,11 @@ A new wait of the run ends the snooze. `spyhop status` shows how long each
 run waits, and marks a wait older than `application.old_wait_days` (3) that
 nobody snoozed.
 
+A run that waits for you holds no place of `application.max_concurrent_agents`,
+except with `agent_stalled`, whose turn still runs. So another ticket can start
+while the plan waits for its review. When you answer and all the places are
+busy, your answer waits, and the run goes on when a place is free.
+
 To start a run again, stop it with `spyhop fail KEY`, then run
 `spyhop retry KEY`.
 

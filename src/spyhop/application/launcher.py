@@ -63,11 +63,6 @@ _log = logging.getLogger(__name__)
 
 PENDING = (RunStatus.DISCOVERED, RunStatus.PREPARING, RunStatus.READY)
 
-# Runs that hold one of the max_concurrent_agents slots. A run waiting for a
-# person keeps its slot: its agent resumes as soon as they answer.
-
-BUSY = (RunStatus.RUNNING, RunStatus.WAITING_FOR_HUMAN)
-
 # Safety bound on the parent chain; JIRA hierarchies are a few levels deep.
 
 MAX_ANCESTORS = 10
@@ -146,7 +141,7 @@ class AgentLauncher:
         launched: list[AutomationRun] = []
 
         for run in pending:
-            busy = self._runs.count_by_status(*BUSY)
+            busy = self._runs.count_busy()
 
             if busy >= self._max_concurrent_agents:
                 _log.info(

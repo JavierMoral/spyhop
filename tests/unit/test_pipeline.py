@@ -771,3 +771,39 @@ async def test_a_person_accepts_the_failed_checks_and_the_next_phase_starts(
     assert harness.run(run.id).status is RunStatus.RUNNING
     assert turn is not None and (turn.name, turn.turn) == ("implement", "launch")
     assert pending_commands(harness, run) == []
+
+
+async def test_a_wait_for_a_person_frees_the_slot_and_the_answer_waits_for_one(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+    commands = RunCommands(
+        harness.runs, harness.worktrees, lambda: harness.orca, PLAN_REVIEW, PLAN_APPROVED
+    )
+
+    await harness.supervisor.supervise()
+    answer(harness, run, "ticket-info", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is RunStatus.RUNNING
+
+    commands.accept("LPD-1")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.WAITING_FOR_HUMAN
+    assert harness.run(run.id).phase == 0
+    assert pending_commands(harness, run) == ["accept"]
+
+    harness.finish(other.id)
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).status is RunStatus.RUNNING
+    assert harness.run(run.id).phase == 1
