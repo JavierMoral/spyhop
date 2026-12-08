@@ -331,8 +331,8 @@ pipelines:
     - plan_review
     - implement
     - code_review: /code-review-loop --rounds 2
-    - checks: [format, regressions, verify-fix, mutation, variants, security,
-               silent-failures, plan-alignment]
+    - checks: [format, regressions, verify-fix, edge-cases, mutation, variants,
+               security, silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
       rounds: 3
 
@@ -397,6 +397,11 @@ The `acceptance-criteria` checkpoint, after `regressions` and `mutation`,
 verifies each acceptance criterion of the ticket in the code, in the tests,
 or in the running portal. It starts the bundle and uses the browser only for
 a criterion that needs the portal.
+The `edge-cases` checkpoint, after `regressions` and `verify-fix`, finds the
+inputs of the changed code and runs the changed behavior with edge-case
+values: null and empty values, limits, other locales, IDs of other sites,
+and users without the permission. It runs at most 12 cases, with temporary
+tests, `curl`, or the browser, and reports each case that fails.
 The `mutation` checkpoint makes sure that the new tests fail without the
 production changes. It also compares each test with the ticket: a test must
 assert the value that shows the failure, with an input that is not easier
@@ -480,12 +485,12 @@ and each report to `CLAUDE-CHECKPOINT-<name>.md`. `spyhop checkpoints plan`
 validates the checkpoints of a workflow, and `spyhop doctor` validates the
 checkpoints of each pipeline.
 
-The `reproduce`, `verify-fix`, and `acceptance-criteria` checkpoints use a
-browser for the steps that need the UI of the portal. The browser comes
-from the Playwright plugin of Claude Code, and the tools of the plugin
-(`mcp__plugin_playwright_playwright__browser_*`) in `tools:` ask for it. For
-these checkpoints only, Spyhop starts the browser without a display and with
-a profile in memory. The browser writes its screenshots to
+The `reproduce`, `verify-fix`, `edge-cases`, and `acceptance-criteria`
+checkpoints use a browser for the steps that need the UI of the portal. The
+browser comes from the Playwright plugin of Claude Code, and the tools of the
+plugin (`mcp__plugin_playwright_playwright__browser_*`) in `tools:` ask for
+it. For these checkpoints only, Spyhop starts the browser without a display
+and with a profile in memory. The browser writes its screenshots to
 `<result>.browser/`, next to the result of the checkpoint, and not to the
 worktree. The checkpoint opens only the bundle of its worktree. When the
 browser is not available, the checkpoint gives a `FAIL`.

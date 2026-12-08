@@ -69,8 +69,8 @@ pipelines:                        # checkpoints are subagents in
       on_fail: human
     - implement
     # - code_review: /code-review-loop --rounds 2  # reviews the commits
-    - checks: [format, regressions, verify-fix, mutation, variants, security,
-               silent-failures, plan-alignment]
+    - checks: [format, regressions, verify-fix, edge-cases, mutation, variants,
+               security, silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
       rounds: 3
   feature:
@@ -86,8 +86,8 @@ pipelines:                        # checkpoints are subagents in
       rounds: 3
   technical_task:
     - implement
-    - checks: [format, regressions, security, silent-failures, plan-alignment,
-               acceptance-criteria]
+    - checks: [format, regressions, edge-cases, security, silent-failures,
+               plan-alignment, acceptance-criteria]
       on_fail: fix
       rounds: 3
 

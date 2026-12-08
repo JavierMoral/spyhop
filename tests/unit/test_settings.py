@@ -31,6 +31,7 @@ def test_example_configuration_is_valid(tmp_path: Path) -> None:
                 "format",
                 "regressions",
                 "verify-fix",
+                "edge-cases",
                 "mutation",
                 "variants",
                 "security",
@@ -47,6 +48,7 @@ def test_example_configuration_is_valid(tmp_path: Path) -> None:
             (
                 "format",
                 "regressions",
+                "edge-cases",
                 "security",
                 "silent-failures",
                 "plan-alignment",

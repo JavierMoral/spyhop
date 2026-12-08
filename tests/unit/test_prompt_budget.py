@@ -16,6 +16,7 @@ PATTERNS = ("templates/*.md", "claude/agents/*.md", "claude/skills/*/SKILL.md")
 
 BUDGETS = {
     "claude/agents/checkpoint-acceptance-criteria.md": 1650,
+    "claude/agents/checkpoint-edge-cases.md": 1100,
     "claude/agents/checkpoint-existing-fix.md": 1000,
     "claude/agents/checkpoint-format.md": 850,
     "claude/agents/checkpoint-mutation.md": 1350,
