@@ -263,6 +263,14 @@ def test_the_task_names_the_team_of_the_person(tmp_path: Path) -> None:
     )
 
 
+def test_the_turn_of_a_command_phase_runs_any_command_without_a_person(tmp_path: Path) -> None:
+    prompt = builder(tmp_path).turn_prompt("LPD-1", "code_review", Path("/wt"), command="/pr-check")
+
+    assert prompt.startswith("/goal Ejecuta `/pr-check` sobre los commits de esta rama.")
+    assert "Nadie contesta las preguntas del comando en este turno" in prompt
+    assert "revisión" not in prompt
+
+
 @pytest.mark.parametrize(
     "turn", ["full", "implement", "change", "code_review", "answer", "message", "continue"]
 )

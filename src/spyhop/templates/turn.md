@@ -3,7 +3,7 @@
     "replan" (the changes to the plan that the person asks, in changes),
     "implement" (after the plan is approved), "full"
     (without a plan review), "change" (a change of the person after a
-    completed run), "code_review" (the code_review phase, with command),
+    completed run), "code_review" (a command phase, with command),
     "fix" (the findings of the failed checkpoints in failed), "answer" (the
     answer of the person to the question of the agent, in changes),
     "message" (a message of the person, in changes) or "continue" (after a
@@ -27,7 +27,7 @@ No modifiques código.
 /goal Haz este cambio que pide la persona en {{ issue_key }}: {{ changes }}
 Haz commits locales limpios y deja en verde los tests de los módulos que cambies. Reescribe CLAUDE-RESULT.md según CLAUDE-TASK.md.
 {%- elif turn == "code_review" -%}
-/goal Ejecuta `{{ command }}` sobre los commits de esta rama. Deja que aplique los hallazgos más importantes y vuelve a pasar los tests de los módulos que cambie. Después reescribe CLAUDE-RESULT.md según CLAUDE-TASK.md, con los hallazgos de la revisión que se aplicaron y los que se descartaron, y por qué.
+/goal Ejecuta `{{ command }}` sobre los commits de esta rama. Nadie contesta las preguntas del comando en este turno: decide tú con CLAUDE-TASK.md y el código, y termina con status question solo cuando la decisión sea de la persona. Deja las correcciones que haga el comando, y corrige tú cada problema importante que el comando encuentre y no corrija. Vuelve a pasar los tests de los módulos que cambien. Después reescribe CLAUDE-RESULT.md según CLAUDE-TASK.md, con lo que el comando encontró, lo que se corrigió y lo que se descartó, y por qué.
 {%- elif turn == "fix" -%}
 {% include "fix.md" %}
 {%- elif turn == "answer" -%}
