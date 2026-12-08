@@ -86,11 +86,16 @@ def run(
         settings.application.dry_run = dry_run
 
     try:
-        asyncio.run(run_daemon(settings, once=once))
+        restart = asyncio.run(run_daemon(settings, once=once))
     except SpyhopError as error:
         logging.getLogger("spyhop").error("%s", error)
 
         raise typer.Exit(1) from None
+
+    if restart:
+        # The same process, with the new code: systemd sees no stop.
+
+        os.execv(sys.executable, [sys.executable, "-m", "spyhop", *sys.argv[1:]])
 
 
 @app.command()
