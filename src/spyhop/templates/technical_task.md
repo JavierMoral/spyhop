@@ -22,9 +22,9 @@ mitad de la implementación obliga a planificar de nuevo.
   - Parar: el hermano tiene que entrar antes.
 - No absorbas nunca el trabajo de un subtask hermano para desbloquearte.
 
-Para detenerte, ejecuta el mismo comando `worktree set` que indica el objetivo,
-con el comentario «<KEY>: bloqueado, ver CLAUDE-PLAN.md». Explica cada decisión
-completa: qué es, el `path:line` del que depende, las opciones y tu
+Para detenerte, termina el turno con status question y la pregunta «<KEY>:
+bloqueado, ver CLAUDE-PLAN.md». Explica cada decisión completa en
+CLAUDE-PLAN.md: qué es, el `path:line` del que depende, las opciones y tu
 recomendación.
 
 ### Tests: rojo antes que verde
