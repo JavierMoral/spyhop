@@ -451,10 +451,22 @@ async def _check_github(settings: Settings, runner: CommandRunner | None = None)
     if not settings.pull_requests.enabled:
         return []
 
+    runner = runner or SubprocessRunner()
+
     try:
         login = await GitHubClient(runner).login()
     except GitHubError as error:
         return [Check(Level.ERROR, "github", str(error))]
+
+    # The watcher reads the pages of a list with `gh api --paginate --slurp`.
+
+    try:
+        usage = (await runner.run(["gh", "api", "--help"], 30)).stdout
+    except (OSError, CommandTimeoutError) as error:
+        return [Check(Level.ERROR, "github", f"gh api --help: {error}")]
+
+    if "--slurp" not in usage:
+        return [Check(Level.ERROR, "github", "gh is too old: `gh api` has no --slurp; update gh")]
 
     return [Check(Level.OK, "github", f"gh signed in as {login}")]
 

@@ -144,15 +144,19 @@ def test_a_claude_file_that_is_not_linked_is_an_error(tmp_path: Path) -> None:
 class Gh:
     """A runner of gh that answers like a signed in gh or like no gh."""
 
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(self, error: Exception | None = None, slurp: bool = True) -> None:
         self.commands: list[list[str]] = []
         self._error = error
+        self._slurp = slurp
 
     async def run(self, args: Any, time_limit: float, **_: Any) -> CommandResult:
         self.commands.append(list(args))
 
         if self._error:
             raise self._error
+
+        if "--help" in args:
+            return CommandResult(0, "--paginate --slurp" if self._slurp else "--paginate", "")
 
         return CommandResult(0, '{"login": "me"}', "")
 
@@ -165,6 +169,14 @@ async def test_with_the_watcher_on_doctor_checks_that_gh_is_signed_in(tmp_path: 
 
     assert (ok.level, ok.detail) == (Level.OK, "gh signed in as me")
     assert missing.level is Level.ERROR
+
+
+async def test_doctor_refuses_a_gh_without_slurp(tmp_path: Path) -> None:
+    config = settings(tmp_path, pull_requests={"enabled": True})
+
+    [old] = await _check_github(config, Gh(slurp=False))
+
+    assert old.level is Level.ERROR and "--slurp" in old.detail
 
 
 async def test_with_the_watcher_off_doctor_does_not_run_gh(tmp_path: Path) -> None:
