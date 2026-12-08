@@ -23,7 +23,7 @@ from spyhop.application.executions import profile_history, total_tokens
 from spyhop.application.janitor import Cleanup, WorktreeRemover
 from spyhop.application.plan_chat import chat_lock
 from spyhop.application.pull_request_watcher import status_lines
-from spyhop.application.stats import run_stats
+from spyhop.application.stats import checkpoint_stats, escapes, run_stats
 from spyhop.application.step_runner import log_file
 from spyhop.cli.common import (
     ConfigOption,
@@ -236,7 +236,13 @@ def stats(
     ERRORS add the calls and the errors of the period: exit (an exit code that
     is not zero), hook (a hook blocked the call), denied (the permissions or
     the person refused the call), and tool (the input of the call is not
-    valid)."""
+    valid).
+
+    Without an agent, also shows the completed runs whose pull requests got
+    a review of another person or a CI failure after the run finished, and
+    for each checkpoint the runs in which it gave a verdict, the runs in
+    which it failed, and the runs that went on with its FAIL because a
+    person accepted it."""
 
     connection = connect(_existing_database(config, dry_run))
     since = utc_now() - timedelta(days=days)
@@ -273,6 +279,36 @@ def stats(
         typer.echo(f"Median time to the plan: {_duration(result.median_plan_seconds)}")
         typer.echo(f"Median time to complete: {_duration(result.median_completed_seconds)}")
         typer.echo(f"Restarts of agents: {result.restarts}")
+
+        pull_requests = PullRequestRepository(connection)
+        escaped = escapes(
+            runs,
+            {
+                run.worktree_id: pull_requests.events(run.worktree_id)
+                for run in runs
+                if run.worktree_id
+            },
+        )
+
+        typer.echo(
+            f"Completed runs with a review afterwards: {escaped.reviewed} of "
+            f"{escaped.completed}; with a CI failure afterwards: {escaped.ci_failed} of "
+            f"{escaped.completed}"
+        )
+
+        step_runs = StepRunRepository(connection)
+        checkpoints = checkpoint_stats(
+            runs, {run.id: step_runs.list_for_run(run.id) for run in runs}
+        )
+
+        if checkpoints:
+            typer.echo(f"\n{'CHECKPOINT':<26}{'RUNS':>6}{'FAILED':>8}{'ACCEPTED':>10}")
+
+        for checkpoint in checkpoints:
+            typer.echo(
+                f"{checkpoint.name:<26}{checkpoint.runs:>6}{checkpoint.failed:>8}"
+                f"{checkpoint.accepted:>10}"
+            )
 
         groups: dict[str, list[AgentExecution]] = {}
 

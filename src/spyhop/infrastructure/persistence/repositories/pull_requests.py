@@ -1,6 +1,7 @@
 """The pull requests of the worktrees: a cache, and the events that Spyhop
 found and told the supervisor session."""
 
+import builtins
 import sqlite3
 from datetime import datetime
 
@@ -79,6 +80,17 @@ class PullRequestRepository:
         ).fetchone()
 
         return None if row is None else row["delivered_at"] is not None
+
+    def events(self, worktree_id: str) -> builtins.list[tuple[str, datetime]]:
+        """The kind and the detection time of each event of the pull requests
+        of the worktree."""
+
+        return [
+            (row["kind"], datetime.fromisoformat(row["detected_at"]))
+            for row in self._connection.execute(
+                "SELECT kind, detected_at FROM pr_events WHERE worktree_id = ?", (worktree_id,)
+            )
+        ]
 
     def record_event(self, worktree_id: str, kind: str, key: str, delivered: bool) -> None:
         now = _to_text(self._now())

@@ -573,6 +573,17 @@ that a script can do in one call), and the errors of each kind (exit code,
 hook, denied, tool input). The CSV has the full profile of each execution as
 JSON.
 
+`spyhop stats` without an agent also helps to decide which checkpoints to
+keep, change or remove:
+
+- A checkpoint with a high pass rate and many tokens in the table of agents
+  seldom finds a problem.
+- A checkpoint with many runs in `ACCEPTED` makes noise: the run went on with
+  its `FAIL`, because you accepted it.
+- A completed run whose pull request got a review of another person or a CI
+  failure afterwards shows a problem that the pipeline did not find. Each of
+  these is a good case for an eval.
+
 The tokens of the agents of a run and of the supervisor session come from
 the transcripts that Claude Code keeps in `~/.claude/projects`. The turns of
 a run give the agent of each session, and the title gives the supervisor
