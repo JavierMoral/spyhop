@@ -43,6 +43,9 @@ def test_example_configuration_is_valid(tmp_path: Path) -> None:
         ),
     )
     assert loaded.pipeline("technical_task") == (
+        ChecksPhase(("ticket-info",), "human"),
+        "plan",
+        "plan_review",
         "implement",
         ChecksPhase(
             (

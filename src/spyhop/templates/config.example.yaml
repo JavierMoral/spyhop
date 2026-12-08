@@ -85,6 +85,10 @@ pipelines:                        # checkpoints are subagents in
       on_fail: fix
       rounds: 3
   technical_task:
+    - checks: [ticket-info]          # the ticket says what the change must do
+      on_fail: human
+    - plan
+    - plan_review
     - implement
     - checks: [format, regressions, edge-cases, security, silent-failures,
                plan-alignment, acceptance-criteria]
