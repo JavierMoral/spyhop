@@ -259,7 +259,8 @@ class AgentSettings(BaseModel):
     # (agent_stalled). The run goes on when the log changes. 0: no check.
     stall_minutes: float = Field(default=60, ge=0)
     loop_calls: int = Field(default=8, ge=0)
-    # The implement_timeout_minutes of a turn of a command phase.
+    # A turn of a command phase without a result stops after this time, in
+    # place of implement_timeout_minutes.
     code_review_timeout_minutes: float = Field(default=120, gt=0)
     # Refuse the first change of each existing file in a session of an agent,
     # until the agent gives its callers and tests (see fact_gate).

@@ -149,8 +149,8 @@ def checkpoints_rerun(
     For a run that waits with checkpoints_failed when the inputs did not
     change: for example, after you repaired the bundle of the worktree. The
     running daemon starts the new round on its next cycle, or when an agent
-    slot is free. With --failed,
-    the round keeps each PASS whose inputs did not change."""
+    slot is free. With --failed, the round keeps each PASS whose inputs did
+    not change."""
 
     settings = _load(config)
     runs = RunRepository(connect(_existing_database(config, dry_run, settings)))

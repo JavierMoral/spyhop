@@ -107,7 +107,7 @@ class ContextBuilder:
         add_exclusions(git_exclude_file(worktree_path), EXCLUDED_PATHS)
 
     def render_task(self, ticket: TicketDetails, workflow: ResolvedWorkflow) -> str:
-        """The code_review phase is its own turn, so the task has no Review
+        """A command phase is its own turn, so the task has no Review
         section."""
 
         guidance = self._render(workflow.prompt).strip()

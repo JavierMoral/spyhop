@@ -75,7 +75,7 @@ class _Prepared:
     worktree: Worktree
 
 
-def with_code_review(workflow: ResolvedWorkflow, command: str | None) -> ResolvedWorkflow:
+def with_command_phase(workflow: ResolvedWorkflow, command: str | None) -> ResolvedWorkflow:
     """The workflow with a command phase after implement that runs
     ``command`` (agents.review_command), when it has no command phase."""
 
@@ -234,7 +234,7 @@ class AgentLauncher:
             worktree = await self._provisioner.worktree(ticket, workflow)
 
             if run.pipeline is None:
-                workflow = with_code_review(workflow, self._agents.review_command)
+                workflow = with_command_phase(workflow, self._agents.review_command)
 
             self._context.prepare(worktree.path, ticket, workflow)
         except (OrcaCommandError, ContextError) as error:

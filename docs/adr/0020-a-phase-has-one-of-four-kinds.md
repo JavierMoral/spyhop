@@ -31,7 +31,7 @@ These rules apply to all the kinds:
 
 1. The kind can repeat, the instance cannot. Each agent goal is in the pipeline at most once, and `implement` exactly once. Each approval is for one thing. Command phases can repeat, and Spyhop keeps the state of each one by its index in the pipeline. Checks phases can repeat, and each checkpoint is in the pipeline at most once, because Spyhop finds its verdict by its name.
 2. A command phase comes after `implement`, because it needs the implementation session.
-3. A checks phase should come after the last phase that changes the branch: `implement` or a command phase. Thus no change reaches the end of the pipeline without a check. Spyhop does not enforce this order, because the default pipeline has no checks phase, and `agents.review_command` adds a command phase at its end.
+3. A checks phase should come after the last phase that changes the branch: `implement` or a command phase. Thus no change reaches the end of the pipeline without a check. Spyhop does not enforce this order, because the default pipeline has no checks phase. `agents.review_command` adds a command phase just after `implement`, thus before a checks phase that comes after `implement`.
 4. The turns `fix`, `answer` and `message` are not phases. An event starts them, not a position in the pipeline.
 5. A check without an agent, for example a script that gives `PASS` or `FAIL` by its exit code, is a kind of checkpoint, not a kind of phase. It uses the stages, the verdict of its inputs (ADR 0007) and `on_fail` of the checks phase.
 
@@ -54,7 +54,7 @@ The earlier forms (`- plan`, `- plan_review`, `- implement`, `- code_review: <co
 - A pipeline can run `/code-review-loop` and `/pr-check` as two command phases.
 - `validate_pipeline` does not refuse a second command phase. It still refuses a command phase before `implement`.
 - The turn of each command phase keeps the name and the kind `code_review`, and the timeout `agents.code_review_timeout_minutes`.
-- `agents.review_command` adds a command phase only when the pipeline has none, as `with_code_review` does today.
+- `agents.review_command` adds a command phase only when the pipeline has none, as `with_command_phase` does today.
 - A run keeps the pipeline that it started with, so the aliases keep the runs that started before the change.
 - GLOSSARY.md names the four kinds. **Command phase** replaces **Code review phase**.
 - The `format` checkpoint can become a check without an agent.
