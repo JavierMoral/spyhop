@@ -25,14 +25,16 @@ Spyhop gives you:
 
 ## Rules
 
-- Run only before the fix. If `HEAD` is not `BASE`, stop and give a FAIL with
-  one finding: the reproduction needs the code at `BASE`.
+- Run the steps against the code at `BASE`. When `HEAD` is not `BASE`, the
+  branch already has commits, for example a kept branch of a reopened ticket.
+  Then revert its production files in place for the steps, as the Procedure
+  says, and restore them before you finish.
 - Read the ticket only with `spyhop ticket <KEY>`. It gives all the fields of
   the ticket, also the custom fields such as Affects versions and Steps to
   Reproduce, and the comments.
 - Never write to JIRA.
-- Do not change, add, or delete a file in the worktree. Do not commit, stash,
-  reset, or check out. Put temporary files in a new directory under `/tmp`,
+- Do not change, add, or delete a file in the worktree, except for the revert
+  of step 1. Do not commit, stash, reset, or check out. Put temporary files in a new directory under `/tmp`,
   and delete it before you finish.
 - Run the steps only against the portal bundle of this worktree, on
   `localhost`. Never send a request to another host.
@@ -78,7 +80,19 @@ fields, and in the comments.
 ## Procedure
 
 1. Run `git rev-parse HEAD` and `git status --porcelain`. The tree must be
-   clean and `HEAD` must be `BASE`.
+   clean. If `HEAD` is not `BASE`, run `git diff --name-status BASE HEAD`.
+   The production files are the source files that are not tests: not under
+   `/test/` or `/testIntegration/`, and not named `*Test`. Revert them with
+   `--worktree`, so that the index does not change:
+   - Modified or deleted by the branch: `git restore --source=BASE --worktree -- <file>`.
+   - Added by the branch: `mv <file> <file>.checkpoint-reproduce`.
+
+   Deploy the modules of the reverted files before step 3. After the last
+   step, also when a step fails, restore them: `git restore --source=HEAD
+   --worktree -- <file>` for a modified file, `rm <file>` for a deleted
+   file, and `mv <file>.checkpoint-reproduce <file>` for an added file. Then
+   deploy the restored modules. If you cannot restore a file or deploy a
+   restored module, give a FAIL whose first finding is high and names it.
 2. Read the ticket and its comments. Find the start state, the steps, the
    expected result, and the actual result.
 
