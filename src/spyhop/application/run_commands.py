@@ -226,12 +226,7 @@ def when_it_acts(runs: RunRepository, run: AutomationRun, max_concurrent_agents:
     or later when the run waits for a person and all the agent slots are
     busy."""
 
-    if (
-        max_concurrent_agents is not None
-        and run.status is RunStatus.WAITING_FOR_HUMAN
-        and run.waiting_reason is not WaitingReason.AGENT_STALLED
-        and runs.count_busy() >= max_concurrent_agents
-    ):
+    if runs.waits_for_slot(run, max_concurrent_agents):
         return f"when an agent slot is free (all {max_concurrent_agents} slots are busy)"
 
     return "on the next cycle"

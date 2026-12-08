@@ -20,8 +20,8 @@ wait that does not reach the session goes again on the next cycle. When the
 user closes the session, a new one starts at once. When the snooze of a wait
 ends (`spyhop snooze`), the session gets a reminder.
 
-A run that waits for a person holds no agent slot (see
-RunRepository.count_busy). While all the slots are busy, the supervisor
+A run that waits for a person holds no agent slot while no process of the
+run runs (see RunRepository.count_busy). While all the slots are busy, the supervisor
 does not move such a run: a request of the person stays pending, and the run
 continues when a slot is free.
 The supervisor runs before the launcher in each cycle, so a run that resumes
@@ -136,7 +136,7 @@ class AgentSupervisor:
 
         await self._reopen_session(run, worktree)
 
-        if self._slots_full(run):
+        if self._runs.waits_for_slot(run, self._max_concurrent_agents):
             # Each next step of the run can start a process. Only a wait that
             # did not reach the session goes again.
 
@@ -178,17 +178,6 @@ class AgentSupervisor:
             return
 
         await self._phases.work(run, worktree, workflow)
-
-    def _slots_full(self, run: AutomationRun) -> bool:
-        """Whether the run waits for a person without a slot, and all the
-        agent slots are busy."""
-
-        return (
-            self._max_concurrent_agents is not None
-            and run.status is RunStatus.WAITING_FOR_HUMAN
-            and run.waiting_reason is not WaitingReason.AGENT_STALLED
-            and self._runs.count_busy() >= self._max_concurrent_agents
-        )
 
     async def _end_snooze(self, run: AutomationRun) -> None:
         """The wait that a person snoozed with `spyhop snooze` comes back."""

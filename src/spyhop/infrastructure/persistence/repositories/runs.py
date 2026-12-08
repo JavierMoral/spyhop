@@ -23,6 +23,13 @@ from spyhop.infrastructure.persistence.repositories._mapping import (
     _to_text,
 )
 
+# A process of the run still runs: the turn of an agent in agent_stalled, or
+# a step that has no result yet.
+_RUNS = (
+    "(waiting_reason = ? OR EXISTS (SELECT 1 FROM step_runs "
+    "WHERE step_runs.run_id = automation_runs.id AND step_runs.status = 'RUNNING'))"
+)
+
 
 class RunRepository:
     def __init__(self, connection: sqlite3.Connection, now: Clock = utc_now) -> None:
@@ -121,17 +128,31 @@ class RunRepository:
 
     def count_busy(self) -> int:
         """The runs that hold one of the max_concurrent_agents slots: the
-        runs that work, and the runs whose agent still runs while they wait
-        for a person (agent_stalled). Any other wait for a person holds no
-        slot, because no process of the run works."""
+        runs that work, and the runs that wait for a person while a process
+        of the run still runs. Such a process is the turn of an agent in
+        agent_stalled, or a turn or a checkpoint without a result in time.
+        Any other wait for a person holds no slot."""
 
         row = self._connection.execute(
-            "SELECT COUNT(*) FROM automation_runs WHERE status = ? "
-            "OR (status = ? AND waiting_reason = ?)",
+            f"SELECT COUNT(*) FROM automation_runs WHERE status = ? OR (status = ? AND {_RUNS})",
             (RunStatus.RUNNING, RunStatus.WAITING_FOR_HUMAN, WaitingReason.AGENT_STALLED),
         ).fetchone()
 
         return int(row[0])
+
+    def waits_for_slot(self, run: AutomationRun, max_concurrent_agents: int | None) -> bool:
+        """Whether the run waits for a person without a slot, and all the
+        agent slots are busy. Then the supervisor does not move the run."""
+
+        if max_concurrent_agents is None or run.status is not RunStatus.WAITING_FOR_HUMAN:
+            return False
+
+        holds_slot = self._connection.execute(
+            f"SELECT 1 FROM automation_runs WHERE id = ? AND {_RUNS}",
+            (run.id, WaitingReason.AGENT_STALLED),
+        ).fetchone()
+
+        return holds_slot is None and self.count_busy() >= max_concurrent_agents
 
     def mark_preparing(self, run_id: str) -> None:
         self._update(run_id, RunStatus.PREPARING, waiting_reason=None, error_message=None)

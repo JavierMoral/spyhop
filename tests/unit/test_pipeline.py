@@ -690,6 +690,35 @@ async def test_a_late_check_whose_process_still_runs_blocks_the_phase(tmp_path: 
     assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
 
 
+async def test_a_late_check_whose_process_still_runs_keeps_its_slot(tmp_path: Path) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+
+    [row] = running(harness, run)
+    harness.clock.advance(timedelta(hours=4))
+    lock_file = row.output_file.parent / f"{row.output_file.name}.lock"
+
+    lock_file.parent.mkdir(parents=True, exist_ok=True)
+
+    with lock_file.open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.UNKNOWN_STATE
+
+    other = harness.discover("LPD-2")
+
+    await harness.launcher.launch_pending()
+
+    assert harness.run(other.id).status is not RunStatus.RUNNING
+
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+
+
 async def test_a_checkpoint_whose_unit_did_not_start_gets_no_second_row(
     tmp_path: Path,
 ) -> None:

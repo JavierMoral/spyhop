@@ -157,6 +157,11 @@ async def test_a_request_says_when_it_waits_for_a_free_slot(harness: Harness) ->
 
     await harness.launcher.launch_pending()
 
+    plan = harness.checkpoint_runs.last_work(run.id)
+
+    assert plan is not None
+
+    harness.checkpoint_runs.finish_work(plan.id, "done", None)
     harness.runs.mark_waiting(run.id, WaitingReason.PLAN_REVIEW)
 
     free = RunCommands(
