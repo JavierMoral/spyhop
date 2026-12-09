@@ -68,8 +68,10 @@ pipelines:                        # checkpoints are subagents in
     - checks: [ownership]            # the fix is in a component of your team
       on_fail: human
     - agent: implement
-    # - command: /code-review-loop --rounds 2  # reviews the commits; a
+    # - command: /code-review-loop --rounds 2  # a turn of the implementation
+    #                                          # session runs the command; a
     #                                          # pipeline can have more than one
+    # - command: /pr-check --skip-pr-reviewer covered by code-review-loop
     - checks: [format, regressions, verify-fix, edge-cases, mutation, variants,
                security, silent-failures, plan-alignment]
       on_fail: fix                # the agent fixes the findings
@@ -81,6 +83,7 @@ pipelines:                        # checkpoints are subagents in
     - approval: plan
     - agent: implement
     # - command: /code-review-loop --rounds 2
+    # - command: /pr-check --skip-pr-reviewer covered by code-review-loop
     - checks: [format, regressions, mutation, security, silent-failures,
                plan-alignment, acceptance-criteria]
       on_fail: fix
@@ -91,6 +94,8 @@ pipelines:                        # checkpoints are subagents in
     - agent: plan
     - approval: plan
     - agent: implement
+    # - command: /code-review-loop --rounds 2
+    # - command: /pr-check --skip-pr-reviewer covered by code-review-loop
     - checks: [format, regressions, edge-cases, security, silent-failures,
                plan-alignment, acceptance-criteria]
       on_fail: fix
