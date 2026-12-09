@@ -10,7 +10,7 @@
     turn that stopped without a valid end, with the problem in changes).
     new_session: the turn starts a new session after the session of the
     agent is gone. planning: a turn of the plan agent, which changes no
-    code. -#}
+    code. minutes: the time that the turn has for its result. -#}
 {%- if new_session -%}
 Otro agente trabajó antes en {{ issue_key }} en esta rama y su sesión ya no existe: lee CLAUDE-TASK.md, CLAUDE-PLAN.md si existe, CLAUDE-RESULT.md si existe y los commits de la rama.
 {% endif -%}
@@ -41,6 +41,9 @@ Continúa con la tarea de {{ issue_key }}. Tu turno anterior terminó así: {{ c
 Corrige eso y termina el trabajo que quedaba.
 {%- endif %}
 El worktree es {{ root }}: trabaja solo en él. No hagas push.
+{% if minutes -%}
+Este turno tiene {{ minutes }} minutos. Si no termina antes, Spyhop lo para.
+{% endif -%}
 {% if planning -%}
 No modifiques código. Termina el turno con la salida estructurada: status done y un resumen del plan cuando CLAUDE-PLAN.md esté escrito; o status question con la pregunta, cuando necesites que una persona decida algo antes de seguir.
 {%- else -%}

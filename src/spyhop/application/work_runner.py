@@ -211,14 +211,17 @@ class WorkRunner:
         except UnitError as error:
             self._rows.finish_work(row.id, "lost", f"the turn did not start: {error}")
 
-    def _limit(self, row: StepRun) -> timedelta:
-        minutes = (
+    def limit_minutes(self, name: str) -> float:
+        """The minutes that a turn of the agent ``name`` has for its result."""
+
+        return (
             self._agents.code_review_timeout_minutes
-            if row.name == "code_review"
+            if name == "code_review"
             else self._agents.implement_timeout_minutes
         )
 
-        return timedelta(minutes=minutes)
+    def _limit(self, row: StepRun) -> timedelta:
+        return timedelta(minutes=self.limit_minutes(row.name))
 
     async def _unfinished(self, row: StepRun, worktree: Worktree, result: WorkResult) -> str | None:
         """Why a done turn did not leave the worktree ready, or None."""

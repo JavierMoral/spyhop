@@ -313,6 +313,7 @@ class AgentLauncher:
             worktree.path,
             changes=change or "",
             new_session=change is not None and session_id is None,
+            minutes=self._work.limit_minutes(step),
         )
         row = await self._work.turn(
             run,

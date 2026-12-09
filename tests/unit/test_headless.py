@@ -146,6 +146,8 @@ async def test_two_command_phases_run_in_order_in_the_implementation_session(
 
     assert (harness.run(run.id).phase, review.phase) == (1, 1)
     assert "Ejecuta `/code-review-loop --rounds 1`" in prompt_file(review).read_text()
+    assert "Este turno tiene 360 minutos." in prompt_file(first).read_text()
+    assert "Este turno tiene 120 minutos." in prompt_file(review).read_text()
 
     done(review, worktree)
     await harness.supervisor.supervise()

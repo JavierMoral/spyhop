@@ -102,6 +102,7 @@ class PhaseRunner:
                 worktree.path,
                 changes=changes,
                 new_session=session_id is None,
+                minutes=self._work.limit_minutes("plan"),
             ),
             session_id,
         )
@@ -164,6 +165,7 @@ class PhaseRunner:
                     worktree.path,
                     command=phase.command,
                     new_session=session_id is None,
+                    minutes=self._work.limit_minutes("code_review"),
                 ),
                 session_id,
             )
@@ -173,7 +175,9 @@ class PhaseRunner:
                 worktree,
                 "plan",
                 "launch",
-                self._context.turn_prompt(run.issue_key, "plan", worktree.path),
+                self._context.turn_prompt(
+                    run.issue_key, "plan", worktree.path, minutes=self._work.limit_minutes("plan")
+                ),
             )
         elif phase == "implement":
             # A new session implements the plan that a person approved. In a
@@ -187,7 +191,10 @@ class PhaseRunner:
                 "implement",
                 "launch",
                 self._context.turn_prompt(
-                    run.issue_key, "implement" if approved else "full", worktree.path
+                    run.issue_key,
+                    "implement" if approved else "full",
+                    worktree.path,
+                    minutes=self._work.limit_minutes("implement"),
                 ),
             )
 
@@ -299,6 +306,7 @@ class PhaseRunner:
                     changes=state.detail or state.state,
                     new_session=new_session,
                     planning=name == "plan",
+                    minutes=self._work.limit_minutes(name),
                 ),
                 None if new_session else state.row.session_id,
             )
@@ -381,6 +389,7 @@ class PhaseRunner:
                 worktree.path,
                 new_session=session_id is None,
                 failed=failed,
+                minutes=self._work.limit_minutes("implement"),
             ),
             session_id,
         )
@@ -516,6 +525,7 @@ class PhaseRunner:
                 changes="\n".join(text for _, text in messages),
                 new_session=session_id is None,
                 planning=name == "plan",
+                minutes=self._work.limit_minutes(name),
             ),
             session_id,
         )

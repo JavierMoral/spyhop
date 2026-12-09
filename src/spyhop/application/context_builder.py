@@ -150,9 +150,11 @@ class ContextBuilder:
         new_session: bool = False,
         failed: Sequence[str] = (),
         planning: bool = False,
+        minutes: float | None = None,
     ) -> str:
         """The prompt of a turn of a headless agent (see turn.md). ``planning``:
-        a turn of the plan agent, also a message or a continue turn."""
+        a turn of the plan agent, also a message or a continue turn.
+        ``minutes``: the time that the turn has for its result."""
 
         text = self._render(
             "turn.md",
@@ -164,6 +166,7 @@ class ContextBuilder:
             new_session=new_session,
             failed=list(failed),
             planning=planning or turn in ("plan", "replan"),
+            minutes=f"{minutes:g}" if minutes is not None else None,
             spyhop=str(self._spyhop),
             orca=str(self._orca_executable),
         )
