@@ -215,7 +215,7 @@ class PhaseRunner:
 
         _log.info("%s: turn %s of %s started (%s)", run.issue_key, turn, name, row.session_id)
 
-        await self._alerts.tell(run, f"turno {turn} de {name} arrancado; log en {log_file(row)}")
+        await self._alerts.tell(run, f"{self._turn_label(row)} arrancado; log en {log_file(row)}")
 
     async def work(
         self, run: AutomationRun, worktree: Worktree, workflow: ResolvedWorkflow
@@ -468,7 +468,7 @@ class PhaseRunner:
         self._progress[row.id] = (now, progress.offset)
 
         minutes = int((now - row.started_at).total_seconds() // 60)
-        text = f"turno {row.turn} de {row.name} en marcha desde hace {minutes} min: "
+        text = f"{self._turn_label(row)} en marcha desde hace {minutes} min: "
 
         if progress.calls:
             text += (
@@ -481,6 +481,17 @@ class PhaseRunner:
             text += f"; el agente dice: «{progress.last_text}»"
 
         await self._alerts.tell(run, text)
+
+    def _turn_label(self, row: StepRun) -> str:
+        """The turn for the supervisor session, with the round of checkpoints
+        that a fix turn fixes."""
+
+        label = f"turno {row.turn} de {row.name}"
+
+        if row.turn == "fix":
+            label += f", tras la ronda {self._work.last_round(row.run_id, row.phase)}"
+
+        return label
 
     def has_messages(self, run: AutomationRun) -> bool:
         return bool(self._runs.pending_messages(run.id))

@@ -211,6 +211,11 @@ class WorkRunner:
         except UnitError as error:
             self._rows.finish_work(row.id, "lost", f"the turn did not start: {error}")
 
+    def last_round(self, run_id: str, phase: int) -> int:
+        """The number of the last round of checkpoints of the phase."""
+
+        return self._rows.last_round(run_id, phase)
+
     def limit_minutes(self, name: str) -> float:
         """The minutes that a turn of the agent ``name`` has for its result."""
 

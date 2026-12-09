@@ -865,3 +865,22 @@ async def test_a_wait_for_a_person_frees_the_slot_and_the_answer_waits_for_one(
 
     assert harness.run(run.id).status is RunStatus.RUNNING
     assert harness.run(run.id).phase == 1
+
+
+async def test_the_session_hears_the_round_that_a_fix_turn_fixes(tmp_path: Path) -> None:
+    harness = harness_with(
+        tmp_path,
+        "implement",
+        {"checks": ["regressions"], "on_fail": "fix"},
+        with_supervisor_session=True,
+    )
+    run, _, _ = await implemented(harness)
+
+    answer(harness, run, "regressions", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+
+    told = [session["command"] for session in harness.orca.terminals] + [
+        text for _, text in harness.orca.prompts
+    ]
+
+    assert any("turno fix de implement, tras la ronda 1 arrancado" in text for text in told)
