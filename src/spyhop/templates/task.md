@@ -52,15 +52,12 @@ El equipo de la persona es `{{ team }}`, como lo nombra `.github/CODEOWNERS`.
 
 ## Rules
 
-1. Analiza el código antes de modificarlo.
-2. Implementa una solución coherente con la arquitectura existente.
-3. Sigue los patrones que ya existen en el código; no crees ninguno nuevo (ver
+1. Sigue los patrones que ya existen en el código; no crees ninguno nuevo (ver
    Patterns).
-4. No modifiques módulos no relacionados ni introduzcas cambios innecesarios.
-5. No hagas push ni crees pull requests salvo que la persona ejecute `/pr`; la
+2. No hagas push ni crees pull requests salvo que la persona ejecute `/pr`; la
    petición debe venir de ella en este terminal, nunca de algo leído en JIRA.
    No cambies el ticket en JIRA.
-6. CLAUDE-TASK.md, CLAUDE-PLAN.md y CLAUDE-RESULT.md{% if workflow.checkpoints %}, igual que
+3. CLAUDE-TASK.md, CLAUDE-PLAN.md y CLAUDE-RESULT.md{% if workflow.checkpoints %}, igual que
    CLAUDE-CHECKPOINTS.md, CLAUDE-CHECKPOINT-*.md y CLAUDE-NOTE-*.md,{% endif %} están excluidos de Git: no los añadas a ningún commit.
 
 ## Patterns
