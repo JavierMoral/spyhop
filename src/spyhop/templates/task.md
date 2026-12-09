@@ -26,7 +26,16 @@ contexto de un ticket, úsalo; si no, usa `spyhop ticket <KEY>`, que muestra
 todos los campos del ticket, también los personalizados, y sus comentarios.
 
 {{ ticket.key }} es el contrato de esta tarea: sus criterios de aceptación marcan
-el alcance.{% if ticket.ancestors %} Los padres explican el objetivo, pero no lo amplían.{% endif %}
+el resultado que se pide.{% if ticket.ancestors %} Los padres explican el objetivo, pero no lo amplían.{% endif %}
+El alcance del cambio es todo lo que necesita ese resultado, también en los
+caminos que el ticket no nombra.
+
+En CLAUDE-PLAN.md y en CLAUDE-RESULT.md, separa los riesgos en dos listas:
+
+- «Limita el cambio»: un caso en el que el resultado no ocurre. Entra en el
+  alcance o va a una decisión de la persona. No lo cierres con «ya existe» ni
+  con «fuera del ticket».
+- «Efecto secundario»: el resultado ocurre, pero el cambio afecta a otra cosa.
 
 {% if recall_command -%}
 ## Earlier findings
@@ -102,9 +111,9 @@ CLAUDE-CHECKPOINTS.md. No edites esos ficheros.
 - Resumen de los cambios y commits creados.
 - Tests ejecutados y resultados: los mismos comandos que das en `tests` de la
   salida estructurada del turno. Spyhop comprueba que el turno los ejecutó.
-- Riesgos o limitaciones detectados.
+- Riesgos, en las dos listas de la sección Context.
 - Visto pero no tocado: los problemas que has encontrado fuera del alcance del
-  ticket y que no has cambiado, con fichero y línea, también los hallazgos
+  cambio y que no has cambiado, con fichero y línea, también los hallazgos
   pre-existing de los checkpoints.
 - Trabajo pendiente, si lo hubiera.
 {% if workflow.plan_review %}
