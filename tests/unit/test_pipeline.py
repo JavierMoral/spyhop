@@ -662,6 +662,37 @@ async def test_a_check_without_a_result_in_time_is_a_fail_after_its_unit_stops(
     assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
 
 
+async def test_a_check_whose_log_does_not_change_is_a_fail_after_its_unit_stops(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+
+    [row] = running(harness, run)
+    log = row.output_file.with_suffix(".log")
+    stall = timedelta(minutes=harness.config.agents.stall_minutes)
+
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text("> Bash: {}\n")
+    await harness.supervisor.supervise()
+    harness.clock.advance(stall)
+    log.write_text("> Bash: {}\n> Read: {}\n")
+    await harness.supervisor.supervise()
+    harness.clock.advance(stall - timedelta(minutes=1))
+    await harness.supervisor.supervise()
+
+    assert harness.units.stopped == []
+
+    harness.clock.advance(timedelta(minutes=2))
+    await harness.supervisor.supervise()
+
+    assert harness.units.stopped == [row.unit]
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert "log did not change" in str(harness.checkpoint_runs.get(row.id))
+
+
 async def test_a_late_check_whose_process_still_runs_blocks_the_phase(tmp_path: Path) -> None:
     harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
     run, _ = await started(harness)

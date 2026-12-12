@@ -293,6 +293,9 @@ def _agents(
             results_dir=state_dir() / "checkpoints",
             timeout=timedelta(minutes=settings.agents.checkpoint_timeout_minutes),
             supervisor_session=supervisor_session,
+            stall=timedelta(minutes=settings.agents.stall_minutes)
+            if settings.agents.stall_minutes
+            else None,
         ),
         work_runner=work_runner,
         supervisor_session=supervisor_session,

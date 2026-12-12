@@ -483,6 +483,7 @@ class Harness:
             timeout=timedelta(hours=3),
             now=self.clock,
             supervisor_session=self.supervisor_session,
+            stall=timedelta(minutes=self.config.agents.stall_minutes),
         )
         self.restart_supervisor()
 

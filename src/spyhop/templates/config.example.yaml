@@ -127,7 +127,7 @@ agents:
   # implement_timeout_minutes: 360   # a turn without a result stops, and the agent continues
   # code_review_timeout_minutes: 120
   # progress_minutes: 15          # the progress of a long turn goes to the supervisor session; 0: never
-  # stall_minutes: 60             # a turn whose log does not change this long waits for you; 0: never
+  # stall_minutes: 60             # a turn whose log does not change this long waits for you, a checkpoint fails; 0: never
   # loop_calls: 8                 # a turn that makes the same tool call this many times waits for you; 0: never
   # fact_gate: false              # the first change of each file waits for its callers and tests
 

@@ -82,12 +82,15 @@ class StepRunner:
         spyhop: Path,
         timeout: timedelta,
         now: Clock = utc_now,
+        stall: timedelta | None = None,
     ) -> None:
         self._rows = rows
         self._units = units
         self._spyhop = spyhop
         self._timeout = timeout
         self._now = now
+        self._stall = stall
+        self._log_sizes: dict[str, tuple[int, datetime]] = {}
 
     async def start(self, row: StepRun, arguments: Sequence[str], cwd: Path) -> None:
         """Starts the unit of the row with `spyhop steps exec` and
@@ -105,7 +108,8 @@ class StepRunner:
     async def poll(self, row: StepRun, limit: timedelta | None = None) -> Poll:
         """The state of a row that runs. Stops the unit of a row without a
         result in ``limit``, or in the timeout of the runner. The time counts
-        from the start of the unit."""
+        from the start of the unit. With a stall time, also stops the unit
+        when its log did not change for that time."""
 
         timeout = limit or self._timeout
         limited = self._limited(row)
@@ -132,7 +136,9 @@ class StepRunner:
 
             return Poll("timeout", "the unit stopped without a result")
 
-        if self._now() - row.started_at <= timeout:
+        reason = self._stopped_reason(row, timeout)
+
+        if reason is None:
             return Poll("running")
 
         try:
@@ -143,12 +149,40 @@ class StepRunner:
         if _still_runs(row.output_file):
             return Poll(
                 "blocked",
-                f"{'checkpoint' if row.kind == 'check' else 'turn of'} {row.name} has no "
-                f"result after {timeout} and its "
+                f"{'checkpoint' if row.kind == 'check' else 'turn of'} {row.name} has "
+                f"{reason} and its "
                 f"process still runs; stop it with `systemctl --user stop {row.unit}`",
             )
 
-        return Poll("timeout", f"no result after {timeout}")
+        return Poll("timeout", reason)
+
+    def _stopped_reason(self, row: StepRun, timeout: timedelta) -> str | None:
+        """Why the unit of the row must stop, or None."""
+
+        now = self._now()
+
+        if now - row.started_at > timeout:
+            return f"no result after {timeout}"
+
+        if self._stall is None:
+            return None
+
+        try:
+            size = log_file(row).stat().st_size
+        except OSError:
+            size = 0
+
+        last_size, since = self._log_sizes.get(row.id, (-1, now))
+
+        if size != last_size:
+            self._log_sizes[row.id] = (size, now)
+
+            return None
+
+        if now - since > self._stall:
+            return f"no result, and its log did not change for {self._stall}"
+
+        return None
 
     async def stop_ended(self) -> None:
         """Stops the turns of the runs that ended, and marks those steps as

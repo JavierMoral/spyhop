@@ -123,10 +123,11 @@ class CheckRunner:
         timeout: timedelta,
         now: Clock = utc_now,
         supervisor_session: SupervisorSession | None = None,
+        stall: timedelta | None = None,
     ) -> None:
         self._checkpoint_runs = checkpoint_runs
         self._supervisor_session = supervisor_session
-        self._steps = StepRunner(checkpoint_runs, units, spyhop, timeout, now)
+        self._steps = StepRunner(checkpoint_runs, units, spyhop, timeout, now, stall)
         self._planner = planner
         self._tickets = tickets
         self._results_dir = results_dir

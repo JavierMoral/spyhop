@@ -256,7 +256,9 @@ class AgentSettings(BaseModel):
     progress_minutes: float = Field(default=15, ge=0)
     # A turn whose log does not change for stall_minutes, or whose last
     # loop_calls tool calls are the same call, waits for a person
-    # (agent_stalled). The run goes on when the log changes. 0: no check.
+    # (agent_stalled). The run goes on when the log changes. A checkpoint
+    # whose log does not change for stall_minutes stops and counts as a FAIL.
+    # 0: no check.
     stall_minutes: float = Field(default=60, ge=0)
     loop_calls: int = Field(default=8, ge=0)
     # A turn of a command phase without a result stops after this time, in
