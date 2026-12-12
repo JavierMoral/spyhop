@@ -1,0 +1,1281 @@
+#!/usr/bin/env bash
+#
+# wt — manage git worktrees for the Liferay Portal repo.
+#
+# Layout:
+#   /home/jmoral/git/liferay-portal/portal/      main worktree (master)
+#   /home/jmoral/git/liferay-portal/wt/<branch>/ additional worktrees ("/" in <branch> becomes "-")
+#   /home/jmoral/git/liferay-portal/pr/<branch>/ worktrees created by `wt pr`
+#
+
+set -euo pipefail
+
+PORTAL=/home/jmoral/git/liferay-portal/portal
+WT_DIR=/home/jmoral/git/liferay-portal/wt
+
+# Where `wt pr` puts its worktrees. Kept apart from WT_DIR so that reviewing
+# someone else's pull never shares a bundle with your own branches: a worktree's
+# bundle defaults to <worktree>/../bundles, so these all deploy to pr/bundles.
+PR_DIR=/home/jmoral/git/liferay-portal/pr
+REMOTE=upstream
+
+# GitHub repository a bare pull number refers to in `wt pr <number>`.
+PR_REPO=liferay-page-management/liferay-portal
+
+# The lock that keeps two heavy builds from overlapping, and the bootstrap logs.
+SHARED_DIR=/home/jmoral/git/liferay-portal/.wt-shared
+BUILD_LOCK="$SHARED_DIR/build.lock"
+BUILD_HOLDER="$SHARED_DIR/build.holder"
+
+# Subdirectories of <worktree>/.gradle replaced by links, the same links that
+# agents-sync makes, instead of a private copy in each worktree. Liferay's
+# gradlew pins gradle.user.home to <worktree>/.gradle, so without them no
+# worktree warms another. See cache_source. gradle.properties and .m2 stay local:
+# setup-sdk writes an absolute maven.repo.local into them, so sharing those
+# would cross-wire the worktrees.
+SHARED_CACHES=(caches/modules-2 caches/build-cache-1)
+
+# The directory that the pr-check skill links every build cache to.
+SHARED_BUILD_CACHE=${SHARED_GRADLE_CACHE:-$HOME/.liferay/gradle-build-cache}
+
+# Minimum free space required to create a worktree. Override for a one-off with
+# WT_MIN_FREE_GB=<n> wt new ...
+MIN_FREE_GB=${WT_MIN_FREE_GB:-10}
+
+mkdir -p "$WT_DIR" "$PR_DIR" "$SHARED_DIR"
+
+usage() {
+	cat <<EOF
+usage: wt <command> [args]
+
+  new <branch> [base]   Create worktree with a new branch off <base> (default: master).
+  track <branch>        Create worktree tracking an existing remote branch.
+  local <branch>        Create worktree attached to an existing local branch.
+  pr <number|url>       Create worktree with a pull request's code, on a local
+                        branch named like the pull's head branch. A bare number
+                        refers to $PR_REPO. Created under \$PR_DIR.
+                        Re-run to pull new commits.
+  rm [name]             Remove a worktree (branch is kept). No arg → arrow-key picker.
+  list                  List all worktrees.
+  cd [name]             Print cd command (use with: eval "\$(wt cd)"). No arg → arrow-key picker.
+  bundle|b [name]       Print cd command for the worktree's compiled bundle dir.
+                        No arg → current worktree, else arrow-key picker.
+  bundles               List the running bundles: Tomcat HTTP port, pid, bundle
+                        dir, and the worktrees that deploy to it.
+  bootstrap [name]      Make a worktree buildable without \`ant all\`: link the
+                        shared caches, copy the untracked local files, seed the
+                        portal snapshots, run setup-sdk. Re-run after a rebase.
+  build <command...>    Run a heavy build under the shared lock, so two of them
+                        never compile the same modules tree at once.
+  lock [status|acquire [--wait] [--timeout <s>] [--why <text>]|idle|release
+        [--force]|run [--] <command...>|preflight]
+                        Hold the shared bundle, so a deploy from one worktree
+                        never lands in the middle of another's test run. Claude
+                        Code sessions take it automatically; \`lock status\` says
+                        who has it and what is on port 8080.
+  cache [status|link [name]|unlink <name>]
+                        Report the shared Gradle caches, link a worktree to them
+                        (no name → every worktree), or detach one.
+  prune                 Remove stale worktree metadata.
+
+  <name> for rm/cd/bundle/bootstrap matches the directory name or the branch name.
+
+Paths:
+  PORTAL=$PORTAL
+  WT_DIR=$WT_DIR
+  PR_DIR=$PR_DIR
+  REMOTE=$REMOTE
+  SHARED_DIR=$SHARED_DIR
+EOF
+}
+
+# Emit one "<path>\t<branch>" line per worktree ("(detached)" when headless).
+worktrees() {
+	git -C "$PORTAL" worktree list --porcelain | awk '
+		function flush() {
+			if (path == "") return
+			printf "%s\t%s\n", path, br
+			path = ""; br = ""
+		}
+		/^worktree / { flush(); path = substr($0, 10); br = "" }
+		/^branch /   { br = substr($0, 8); sub(/^refs\/heads\//, "", br) }
+		/^detached$/ { br = "(detached)" }
+		END          { flush() }
+	'
+}
+
+# Resolve a user token (directory name OR branch name) to a worktree path.
+resolve_worktree() {
+	local token=$1
+
+	local dir
+	for dir in "$WT_DIR" "$PR_DIR"; do
+		if [[ -d "$dir/$token" ]]; then
+			printf '%s\n' "$dir/$token"
+			return 0
+		fi
+	done
+
+	local path br
+	while IFS=$'\t' read -r path br; do
+		if [[ "${path##*/}" == "$token" || "$br" == "$token" ]]; then
+			printf '%s\n' "$path"
+			return 0
+		fi
+	done < <(worktrees)
+
+	return 1
+}
+
+# If the current directory is inside a worktree, print that worktree's path.
+current_worktree() {
+	local here path br
+	here=$(pwd -P)
+	while IFS=$'\t' read -r path br; do
+		path=$(readlink -m "$path")
+		if [[ "$here" == "$path" || "$here" == "$path"/* ]]; then
+			printf '%s\n' "$path"
+			return 0
+		fi
+	done < <(worktrees)
+	return 1
+}
+
+# Print the compiled-bundle directory for a worktree. Liferay resolves it from
+# app.server.parent.dir (default ${project.dir}/../bundles) in
+# app.server.properties, where project.dir is the worktree root.
+bundle_dir() {
+	local wt=$1 raw token='${project.dir}'
+
+	raw=$(sed -n 's/^[[:space:]]*app\.server\.parent\.dir[[:space:]]*=[[:space:]]*//p' \
+		"$wt/app.server.properties" 2>/dev/null | tail -n1)
+	[[ -n "$raw" ]] || raw="$token/../bundles"
+	raw=${raw//"$token"/$wt}
+
+	readlink -m "$raw" 2>/dev/null || printf '%s\n' "$raw"
+}
+
+# Print the free space on the filesystem holding a path, plus its mount point.
+# A fresh worktree plus its bundle costs several GB, so `new` reports what is
+# left before the checkout is unpacked.
+free_space() {
+	df -Pk "$1" | awk 'NR == 2 { printf "%.1f GB free on %s\n", $4 / 1048576, $6 }'
+}
+
+# Refuse to start an expensive checkout on a nearly full filesystem. Running out
+# of space mid-checkout leaves a half-written worktree that then has to be
+# removed and pruned by hand.
+require_free_space() {
+	local avail
+
+	avail=$(df -Pk "$1" | awk 'NR == 2 { print $4 }')
+
+	if (( avail < MIN_FREE_GB * 1048576 )); then
+		echo "wt: only $(free_space "$1"), need ${MIN_FREE_GB} GB — not creating the worktree" >&2
+		exit 1
+	fi
+}
+
+# True when a Gradle process is live inside the given worktree. Relinking caches
+# underneath a running build would strand open handles on a directory about to be
+# removed, so every cache operation refuses while one is up.
+worktree_build_running() {
+	local procs
+
+	procs=$(ps -eo args= 2>/dev/null || true)
+
+	grep -F -- "$1" <<< "$procs" | grep -qi gradle
+}
+
+# The directory a shared cache links to, as agents-sync links it: the
+# dependency cache to the main checkout's, and the build cache to
+# SHARED_BUILD_CACHE.
+cache_source() {
+	if [[ "$1" == caches/build-cache-1 ]]; then
+		echo "$SHARED_BUILD_CACHE"
+	else
+		echo "$PORTAL/.gradle/$1"
+	fi
+}
+
+# Point a worktree's Gradle dependency cache and build cache at cache_source. A
+# link to another place is replaced. An existing real directory is merged into
+# the shared one first — with the shared copy kept authoritative — so an
+# already-built worktree converts without losing what it downloaded. The main
+# checkout keeps its own dependency cache, because the others link to it.
+link_shared_caches() {
+	local wt=$1 rel shared target
+
+	if worktree_build_running "$wt"; then
+		echo "wt: a Gradle process is live in $wt — stop it before linking caches" >&2
+		return 1
+	fi
+
+	for rel in "${SHARED_CACHES[@]}"; do
+		shared=$(cache_source "$rel")
+		target="$wt/.gradle/$rel"
+
+		if [[ "$target" == "$shared" || "$(readlink "$target")" == "$shared" ]]; then
+			continue
+		fi
+
+		mkdir -p "$shared" "$(dirname "$target")"
+
+		if [[ -d "$target" && ! -L "$target" ]]; then
+			echo "→ merging $rel into $shared"
+			rsync -a --exclude='*.lock' --ignore-existing "$target/" "$shared/"
+			rm -rf "$target"
+		fi
+
+		ln -fns "$shared" "$target"
+
+		echo "→ linked $rel"
+	done
+}
+
+# git worktree add carries only tracked files, but a build needs three untracked
+# ones from the main checkout: the per-developer build properties, the matching
+# app.server properties, and the 132 MB Gradle distribution the wrapper resolves
+# relative to the worktree root. The distribution is hard-linked — it is a
+# read-only zip, so one copy on disk serves every worktree.
+copy_local_files() {
+	local wt=$1 name src
+
+	for src in "$PORTAL"/build.*.properties "$PORTAL"/app.server.*.properties; do
+		if [[ ! -f "$src" ]]; then
+			continue
+		fi
+
+		name=${src##*/}
+
+		if [[ -e "$wt/$name" ]]; then
+			continue
+		fi
+
+		cp "$src" "$wt/$name"
+
+		echo "→ copied $name"
+	done
+
+	mkdir -p "$wt/tools"
+
+	for src in "$PORTAL"/tools/gradle-*-bin.zip; do
+		if [[ ! -f "$src" ]]; then
+			continue
+		fi
+
+		name=${src##*/}
+
+		if [[ -e "$wt/tools/$name" ]]; then
+			continue
+		fi
+
+		ln "$src" "$wt/tools/$name" 2>/dev/null || cp "$src" "$wt/tools/$name"
+
+		echo "→ linked tools/$name"
+	done
+}
+
+# Replace \`ant install-portal-snapshots\` with a 33 MB copy from the main checkout.
+# Modules resolve com.liferay.portal:* from the worktree-local .m2 that setup-sdk
+# points maven.repo.local at, and the main checkout tracks master, so its
+# snapshots are the current ones.
+seed_portal_snapshots() {
+	local wt=$1 bnd_version kernel_version
+
+	if [[ ! -d "$PORTAL/.m2/com/liferay/portal" ]]; then
+		echo "wt: no snapshots in $PORTAL/.m2 — run 'ant install-portal-snapshots' there first" >&2
+		return 1
+	fi
+
+	mkdir -p "$wt/.m2/com/liferay/portal"
+
+	cp -a "$PORTAL/.m2/com/liferay/portal/." "$wt/.m2/com/liferay/portal/"
+
+	kernel_version=$(ls "$wt/.m2/com/liferay/portal/com.liferay.portal.kernel" 2>/dev/null | grep -- "-SNAPSHOT$" | tail -n1 || true)
+	bnd_version=$(sed -n 's/^Bundle-Version:[[:space:]]*//p' "$wt/portal-kernel/bnd.bnd" 2>/dev/null | tail -n1)
+
+	echo "→ seeded portal snapshots (kernel ${kernel_version:-unknown})"
+
+	# A worktree branched off a master older or newer than the main checkout needs
+	# its own snapshots; the seeded ones would compile it against the wrong kernel.
+	if [[ -n "$bnd_version" && -n "$kernel_version" && "$kernel_version" != "$bnd_version-SNAPSHOT" ]]; then
+		echo "wt: WARNING seeded kernel $kernel_version does not match this worktree's portal-kernel $bnd_version" >&2
+		echo "wt:         run 'wt build ant install-portal-snapshots' here if a build fails on missing classes" >&2
+	fi
+}
+
+# Serialize heavy builds. Two Gradle builds against the same modules tree do not
+# merely contend on a lock: they rewrite each other's classes directories and
+# raise 'cannot find symbol' in a third, unmodified module. The lock is also what
+# keeps two 8 GB daemons off a 31 GB machine.
+run_locked() {
+	local lockfd
+
+	exec {lockfd}>"$BUILD_LOCK"
+
+	if ! flock -n "$lockfd"; then
+		echo "→ waiting for the build lock, held by: $(cat "$BUILD_HOLDER" 2>/dev/null || echo "another build")"
+
+		flock "$lockfd"
+	fi
+
+	trap 'rm -f "$BUILD_HOLDER"' EXIT
+
+	printf '%s — %s (pid %s)\n' "$*" "$(pwd -P)" "$$" > "$BUILD_HOLDER"
+
+	"$@"
+}
+
+# Serialize whatever occupies a bundle. Every worktree under WT_DIR resolves
+# app.server.parent.dir to the same wt/bundles (and every one under PR_DIR to
+# pr/bundles), so a deploy from one branch
+# overwrites another's jars, and an integration test then runs against whatever
+# was deployed last. BUILD_LOCK above cannot cover this: it is held for the
+# length of one command, while the thing that has to stay exclusive is the whole
+# deploy -> testIntegration sequence.
+#
+# So this is a lease, not a flock: a file naming its owner, renewed by every
+# command that worktree runs and kept for LOCK_TTL seconds of idleness
+# afterwards, so the test still meets the jars its own deploy produced. The
+# flock below is taken only around the read-modify-write of that file, never
+# around a command.
+LOCK_DIR="$SHARED_DIR/locks"
+LOCK_TTL=${WT_LOCK_TTL:-1200}
+
+# How long an idle holder keeps the bundle once somebody else is waiting for it.
+# Without this the TTL above would be a flat 20-minute wait for the next
+# session, which is not what "wait until it is free" should mean: uncontended,
+# a worktree keeps the bundle for the full TTL and its deploy -> test sequence
+# stays atomic for free; contended, the holder gets a last call to come back and
+# then hands over. A holder that is still running a command is never cut short.
+LOCK_GRACE=${WT_LOCK_GRACE:-60}
+
+# The process whose death releases the lease. Inside Claude Code that is the
+# session itself, so a crashed or killed session frees the bundle without
+# needing a cleanup hook to fire; from a terminal it is the interactive shell.
+owner_pid() {
+	printf '%s\n' "${CLAUDE_PID:-$PPID}"
+}
+
+owner_kind() {
+	if [[ -n "${CLAUDE_PID:-}" ]]; then
+		printf 'claude\n'
+	else
+		printf 'shell\n'
+	fi
+}
+
+# Both bundles are directories called "bundles", so name them by their parent.
+bundle_label() {
+	local path=${1%/}
+
+	printf '%s/%s\n' "$(basename "$(dirname "$path")")" "$(basename "$path")"
+}
+
+lease_file() {
+	local slug=${1#/}
+
+	printf '%s/%s.lease\n' "$LOCK_DIR" "${slug//\//_}"
+}
+
+# Load a lease into the LEASE_* globals. Fails when there is nothing to load.
+lease_read() {
+	local file=$1 key val
+
+	LEASE_bundle=; LEASE_worktree=; LEASE_branch=; LEASE_owner_pid=
+	LEASE_owner_kind=; LEASE_session=; LEASE_shell_pid=; LEASE_state=
+	LEASE_acquired=; LEASE_renewed=; LEASE_ttl=; LEASE_cmd=; LEASE_contended=
+
+	[[ -f "$file" ]] || return 1
+
+	while IFS='=' read -r key val; do
+		case " bundle worktree branch owner_pid owner_kind session shell_pid state acquired renewed ttl cmd contended " in
+			*" $key "*) printf -v "LEASE_$key" '%s' "$val" ;;
+		esac
+	done < "$file"
+
+	[[ -n "$LEASE_owner_pid" ]]
+}
+
+# Is the loaded lease still binding? A running lease lives exactly as long as
+# the shell running the command, which is what keeps a 40-minute testIntegration
+# from expiring halfway through; only an idle one is on the clock.
+lease_live() {
+	kill -0 "$LEASE_owner_pid" 2>/dev/null || return 1
+
+	if [[ "$LEASE_state" == running ]]; then
+		[[ -n "$LEASE_shell_pid" ]] && kill -0 "$LEASE_shell_pid" 2>/dev/null
+		return
+	fi
+
+	(( $(date +%s) < $(lease_expiry) ))
+}
+
+# When an idle lease stops binding: its own TTL, brought forward to the grace
+# period once another worktree has stamped the file as contended.
+lease_expiry() {
+	local expiry=$(( ${LEASE_renewed:-0} + ${LEASE_ttl:-$LOCK_TTL} ))
+
+	if [[ -n "$LEASE_contended" ]] && (( LEASE_contended + LOCK_GRACE < expiry )); then
+		expiry=$(( LEASE_contended + LOCK_GRACE ))
+	fi
+
+	printf '%s\n' "$expiry"
+}
+
+# Note that somebody is waiting. Rewrites only that one field, so the lease
+# keeps its owner; lease_write never emits it, so the holder coming back to run
+# anything clears the stamp and earns a fresh grace period.
+lease_mark_contended() {
+	local file=$1 tmp="$1.$$"
+
+	{
+		grep -v '^contended=' "$file" || true
+		printf 'contended=%s\n' "$(date +%s)"
+	} > "$tmp" && mv -f "$tmp" "$file"
+}
+
+lease_describe() {
+	local age left
+
+	age=$(( $(date +%s) - ${LEASE_renewed:-0} ))
+
+	if [[ "$LEASE_state" == running ]]; then
+		printf '%s (%s %s) running: %s\n' "${LEASE_worktree##*/}" \
+			"$LEASE_owner_kind" "${LEASE_session:0:8}" "${LEASE_cmd:-a command}"
+	else
+		left=$(( $(lease_expiry) - $(date +%s) ))
+
+		if (( left <= 0 )); then
+			printf '%s (%s %s) idle %ss, past its TTL\n' \
+				"${LEASE_worktree##*/}" "$LEASE_owner_kind" \
+				"${LEASE_session:0:8}" "$age"
+		else
+			printf '%s (%s %s) idle %ss, frees itself in %sm %ss\n' \
+				"${LEASE_worktree##*/}" "$LEASE_owner_kind" \
+				"${LEASE_session:0:8}" "$age" "$(( left / 60 ))" "$(( left % 60 ))"
+		fi
+	fi
+}
+
+# Why the loaded lease stopped binding. Worth naming: a session that crashed and
+# one that simply went quiet long enough look identical in the lease file, but
+# only the first is a sign that something went wrong.
+lease_dead_reason() {
+	if ! kill -0 "$LEASE_owner_pid" 2>/dev/null; then
+		printf 'its session is gone\n'
+	elif [[ "$LEASE_state" == running ]]; then
+		printf 'its command died without releasing\n'
+	else
+		printf 'it went idle and the TTL ran out\n'
+	fi
+}
+
+lease_write() {
+	local file=$1 state=$2 cmd=$3 bundle=$4 wt=$5 shell_pid=$6 acquired=$7
+	local now tmp
+
+	now=$(date +%s)
+	tmp="$file.$$"
+
+	{
+		printf 'bundle=%s\n' "$bundle"
+		printf 'worktree=%s\n' "$wt"
+		printf 'branch=%s\n' \
+			"$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '-')"
+		printf 'owner_pid=%s\n' "$(owner_pid)"
+		printf 'owner_kind=%s\n' "$(owner_kind)"
+		printf 'session=%s\n' "${CLAUDE_CODE_SESSION_ID:-}"
+		printf 'shell_pid=%s\n' "$shell_pid"
+		printf 'state=%s\n' "$state"
+		printf 'acquired=%s\n' "${acquired:-$now}"
+		printf 'renewed=%s\n' "$now"
+		printf 'ttl=%s\n' "$LOCK_TTL"
+		printf 'cmd=%s\n' "${cmd//$'\n'/; }"
+	} > "$tmp"
+
+	mv -f "$tmp" "$file"
+}
+
+# Walk up from here looking for a bundle, which ant marks with .liferay-home.
+# Covers the commands that are run from inside the bundle rather than from a
+# worktree — starting and killing Tomcat, above all.
+enclosing_bundle() {
+	local dir
+
+	dir=$(pwd -P)
+
+	while [[ -n "$dir" ]]; do
+		if [[ -e "$dir/.liferay-home" ]]; then
+			printf '%s\n' "$dir"
+			return 0
+		fi
+
+		dir=${dir%/*}
+	done
+
+	return 1
+}
+
+# Resolve the bundle this invocation is about. Fails only when we are neither in
+# a worktree nor in a bundle, where there is nothing shared to serialize.
+lock_context() {
+	if LOCK_WT=$(current_worktree); then
+		LOCK_BUNDLE=$(bundle_dir "$LOCK_WT")
+	else
+		LOCK_BUNDLE=$(enclosing_bundle) || return 1
+		LOCK_WT=$LOCK_BUNDLE
+	fi
+
+	LOCK_FILE=$(lease_file "$LOCK_BUNDLE")
+
+	mkdir -p "$LOCK_DIR"
+}
+
+# One attempt. Sets LOCK_HOLDER when somebody else has it, LOCK_STOLE when it
+# reclaimed the lease of an owner that is no longer alive.
+lock_try() {
+	local why=$1 shell_pid=$2 fd rc=0 mine
+
+	mine=$(owner_pid)
+	LOCK_HOLDER=
+	LOCK_STOLE=
+
+	exec {fd}>"$LOCK_DIR/.mutex"
+	flock "$fd"
+
+	if lease_read "$LOCK_FILE" && lease_live; then
+		if [[ "$LEASE_owner_pid" == "$mine" ]]; then
+			lease_write "$LOCK_FILE" running "$why" "$LOCK_BUNDLE" \
+				"$LOCK_WT" "$shell_pid" "$LEASE_acquired"
+		else
+			# An idle holder only gets the grace period from the moment
+			# somebody actually wants the bundle.
+			if [[ "$LEASE_state" != running && -z "$LEASE_contended" ]]; then
+				lease_mark_contended "$LOCK_FILE"
+
+				lease_read "$LOCK_FILE" || true
+			fi
+
+			LOCK_HOLDER=$(lease_describe)
+			rc=1
+		fi
+	else
+		if [[ -n "$LEASE_owner_pid" ]]; then
+			LOCK_STOLE="$(lease_describe) — $(lease_dead_reason)"
+		fi
+
+		lease_write "$LOCK_FILE" running "$why" "$LOCK_BUNDLE" \
+			"$LOCK_WT" "$shell_pid" ''
+	fi
+
+	exec {fd}>&-
+
+	return $rc
+}
+
+lock_acquire() {
+	local want_wait=0 timeout=0 why='' shell_pid=$PPID
+	local start now waited announced=0
+
+	while (( $# )); do
+		case "$1" in
+			--wait) want_wait=1 ;;
+			--timeout) timeout=${2:-0}; shift ;;
+			--why) why=${2:-}; shift ;;
+			--shell-pid) shell_pid=${2:-$PPID}; shift ;;
+			*) echo "wt: lock acquire: unknown option $1" >&2; exit 1 ;;
+		esac
+
+		shift || break
+	done
+
+	lock_context || return 0
+
+	start=$(date +%s)
+
+	while :; do
+		if lock_try "$why" "$shell_pid"; then
+			if [[ -n "$LOCK_STOLE" ]]; then
+				echo "→ took over from $LOCK_STOLE" >&2
+			fi
+
+			if (( announced )); then
+				echo "→ got $(bundle_label "$LOCK_BUNDLE") after $(( $(date +%s) - start ))s" >&2
+			fi
+
+			return 0
+		fi
+
+		if (( ! want_wait )); then
+			echo "wt: $(bundle_label "$LOCK_BUNDLE") is busy — $LOCK_HOLDER" >&2
+			return 1
+		fi
+
+		if (( ! announced )); then
+			echo "→ waiting for $(bundle_label "$LOCK_BUNDLE") — held by $LOCK_HOLDER" >&2
+			announced=1
+		fi
+
+		now=$(date +%s)
+		waited=$(( now - start ))
+
+		if (( timeout > 0 && waited >= timeout )); then
+			echo "wt: gave up after ${waited}s — $LOCK_HOLDER" >&2
+			return 1
+		fi
+
+		# A line every 30s, so a long wait reads as progress and not as a hang.
+		if (( waited > 0 && waited % 30 < 5 )); then
+			echo "→ still waiting ($(( waited / 60 ))m $(( waited % 60 ))s)" >&2
+		fi
+
+		sleep 5
+	done
+}
+
+# Mark every lease this owner holds idle, which starts the TTL. Found by owner
+# rather than by cwd: the command we are trailing may have cd'd anywhere.
+lock_idle() {
+	local file fd mine
+
+	[[ -d "$LOCK_DIR" ]] || return 0
+
+	mine=$(owner_pid)
+
+	exec {fd}>"$LOCK_DIR/.mutex"
+	flock "$fd"
+
+	for file in "$LOCK_DIR"/*.lease; do
+		[[ -e "$file" ]] || continue
+
+		if lease_read "$file" && [[ "$LEASE_owner_pid" == "$mine" ]]; then
+			lease_write "$file" idle "$LEASE_cmd" "$LEASE_bundle" \
+				"$LEASE_worktree" '' "$LEASE_acquired"
+		fi
+	done
+
+	exec {fd}>&-
+}
+
+lock_release() {
+	local force=0 file fd mine freed=0
+
+	if [[ "${1:-}" == "--force" ]]; then
+		force=1
+	fi
+
+	[[ -d "$LOCK_DIR" ]] || return 0
+
+	mine=$(owner_pid)
+
+	exec {fd}>"$LOCK_DIR/.mutex"
+	flock "$fd"
+
+	for file in "$LOCK_DIR"/*.lease; do
+		[[ -e "$file" ]] || continue
+
+		lease_read "$file" || continue
+
+		if (( force )) || [[ "$LEASE_owner_pid" == "$mine" ]]; then
+			echo "→ released $(bundle_label "$LEASE_bundle") (was $(lease_describe))" >&2
+
+			rm -f "$file"
+
+			freed=1
+		fi
+	done
+
+	exec {fd}>&-
+
+	(( freed )) || echo "wt: no lease of yours to release" >&2
+}
+
+# Acquire, run, then go idle. The command is our child, so the shell whose life
+# bounds the lease is this script.
+lock_run() {
+	local rc=0 why='' timeout=0
+
+	while (( $# )); do
+		case "$1" in
+			--why) why=${2:-}; shift ;;
+			--timeout) timeout=${2:-0}; shift ;;
+			--) shift; break ;;
+			*) break ;;
+		esac
+
+		shift || break
+	done
+
+	[[ $# -ge 1 ]] || { echo "wt: lock run needs a command" >&2; exit 1; }
+
+	lock_acquire --wait --timeout "$timeout" --why "${why:-$*}" --shell-pid "$$"
+
+	"$@" || rc=$?
+
+	lock_idle
+
+	return $rc
+}
+
+# Which bundle is answering on a port, if any. TestIntegrationPlugin decides
+# whether to boot a server with a bare HEAD on 8080, so it cannot tell one
+# bundle's portal from another's: with the main checkout's Tomcat up, a
+# worktree's testIntegration quietly tests the main checkout's bundle instead.
+port_owner() {
+	local port=$1 pid
+
+	pid=$(ss -lptnH "sport = :$port" 2>/dev/null |
+		grep -o 'pid=[0-9]*' | head -n1 | cut -d= -f2) || true
+
+	[[ -n "$pid" ]] || return 1
+
+	printf '%s\t%s\n' "$pid" "$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null |
+		sed -n 's/^-Dcatalina\.base=//p' | head -n1)"
+}
+
+# The HTTP port of a bundle's Tomcat: the first HTTP/1.1 connector outside a
+# comment in its server.xml. agents-sync gives each agent worktree its own port,
+# so it is 8080 only for the other bundles.
+bundle_http_port() {
+	local port
+
+	port=$(perl -0ne '
+		s/<!--.*?-->//gs;
+		while (/<Connector\b[^>]*>/g) {
+			my $connector = $&;
+			if ($connector =~ m{protocol="HTTP/1\.1"} && $connector =~ /\bport="(\d+)"/) {
+				print $1;
+				last;
+			}
+		}
+	' "$1"/tomcat-*/conf/server.xml 2>/dev/null) || true
+
+	printf '%s\n' "${port:-8080}"
+}
+
+lock_preflight() {
+	local pid base port
+
+	lock_context || return 0
+
+	port=$(bundle_http_port "$LOCK_BUNDLE")
+
+	if ! IFS=$'\t' read -r pid base < <(port_owner "$port"); then
+		echo "→ nothing on $port: the test will boot its own server, after deleting" >&2
+		echo "  data/, logs/, osgi/state and portal-setup-wizard.properties" >&2
+
+		return 0
+	fi
+
+	# Something on the port that is not a Tomcat is not ours to judge.
+	[[ -n "$base" ]] || return 0
+
+	if [[ "$base" == "$LOCK_BUNDLE" || "$base" == "$LOCK_BUNDLE"/* ]]; then
+		return 0
+	fi
+
+	echo "wt: port $port is served by $base (pid $pid)," >&2
+	echo "wt: but this worktree's bundle is $LOCK_BUNDLE." >&2
+	echo "wt: an integration test would run against the wrong bundle without saying so." >&2
+	echo "wt: stop that server, or run the test from the worktree that owns it." >&2
+
+	return 1
+}
+
+lock_status() {
+	local file pid base shown=0
+
+	if IFS=$'\t' read -r pid base < <(port_owner 8080); then
+		printf 'portal on 8080: %s (pid %s)\n' "${base:-not a tomcat}" "$pid"
+	else
+		printf 'portal on 8080: none\n'
+	fi
+
+	echo ""
+
+	for file in "$LOCK_DIR"/*.lease; do
+		[[ -e "$file" ]] || continue
+
+		lease_read "$file" || continue
+
+		if lease_live; then
+			printf '%-24s %s\n' "$(bundle_label "$LEASE_bundle")" "$(lease_describe)"
+		else
+			printf '%-24s free (expired lease from %s)\n' \
+				"$(bundle_label "$LEASE_bundle")" "${LEASE_worktree##*/}"
+		fi
+
+		shown=1
+	done
+
+	(( shown )) || echo "no bundle is held"
+}
+
+# List each running Tomcat: its HTTP port, its bundle, and the worktrees whose
+# app.server.parent.dir resolves to that bundle (wt/bundles serves several).
+bundles_status() {
+	local -A owners=()
+	local path br bundle pid base
+
+	while IFS=$'\t' read -r path br; do
+		bundle=$(bundle_dir "$path")
+		owners[$bundle]+="${owners[$bundle]:+, }$br"
+	done < <(worktrees)
+
+	{
+		printf 'PORT\tPID\tBUNDLE\tWORKTREE\n'
+
+		for pid in $(pgrep -f -- '-Dcatalina\.base=' || true); do
+			base=$(tr '\0' '\n' < "/proc/$pid/cmdline" 2>/dev/null |
+				sed -n 's/^-Dcatalina\.base=//p' | head -n1)
+
+			[[ -n "$base" ]] || continue
+
+			bundle=$(readlink -m "$base/..")
+
+			printf '%s\t%s\t%s\t%s\n' "$(bundle_http_port "$bundle")" "$pid" \
+				"$bundle" "${owners[$bundle]:--}"
+		done | sort -n
+	} | column -t -s $'\t'
+}
+
+# The cheap alternative to \`ant all\`, which is clean + compile + deploy: the clean
+# is dead weight in a fresh worktree, and compile + deploy rebuild portal core,
+# which a branch touching only modules/ never needs. What a worktree actually
+# needs is the SDK wiring, the untracked local files and the portal snapshots in
+# its .m2. Run \`ant deploy install-portal-snapshot\` by hand only when the branch
+# changes portal core.
+bootstrap_worktree() {
+	local wt=$1 log
+
+	log="$SHARED_DIR/bootstrap-${wt##*/}.log"
+
+	echo ""
+	echo "→ bootstrapping ${wt##*/}"
+
+	link_shared_caches "$wt"
+	copy_local_files "$wt"
+	seed_portal_snapshots "$wt"
+
+	echo "→ ant setup-sdk (logging to $log)"
+
+	if (cd "$wt" && ANT_OPTS="-Xmx2560m" run_locked ant setup-sdk) > "$log" 2>&1; then
+		echo "→ bootstrapped — build modules with 'cd <module> && gw deploy'"
+	else
+		echo "wt: setup-sdk failed — see $log" >&2
+
+		tail -n 20 "$log" >&2
+
+		return 1
+	fi
+}
+
+# Bootstrapping is what makes a new worktree usable, so it runs by default. Skip
+# it with WT_NO_BOOTSTRAP=1 when the worktree is only going to be read.
+maybe_bootstrap() {
+	if [[ -n "${WT_NO_BOOTSTRAP:-}" ]]; then
+		echo "→ skipping bootstrap (WT_NO_BOOTSTRAP set)"
+		return 0
+	fi
+
+	bootstrap_worktree "$1"
+}
+
+# Interactive arrow-key picker. Draws the menu on the terminal and prints the
+# chosen worktree path to stdout, so it is safe inside $(...). Keys: ↑/↓ (or
+# k/j) move, Enter selects, q/Esc cancels.
+pick_worktree() {
+	local prompt=$1
+	local exclude_main=${2:-}
+
+	local -a paths=() labels=()
+	local path br name disp pool
+	while IFS=$'\t' read -r path br; do
+		[[ -n "$path" ]] || continue
+		[[ -n "$exclude_main" && "$path" == "$PORTAL" ]] && continue
+		name=${path##*/}
+		# The pool is the first directory under the repo root: pr, wt, agents.
+		pool=${path#"${PORTAL%/*}"/}
+		pool=${pool%%/*}
+		[[ "$path" == "$PORTAL" ]] && pool=main
+		printf -v disp '%-8s %s' "[$pool]" "$name"
+		[[ -n "$br" ]] && disp="$disp  [$br]"
+		paths+=("$path")
+		labels+=("$disp")
+	done < <(worktrees)
+
+	local n=${#paths[@]}
+	(( n > 0 )) || { echo "wt: no worktrees available" >&2; return 1; }
+
+	local infd uifd
+	exec {infd}<"${WT_PICK_IN:-/dev/tty}"
+	exec {uifd}>"${WT_PICK_UI:-/dev/tty}"
+
+	local sel=0 drawn=0 key rest i
+
+	__wt_draw() {
+		(( drawn )) && printf '\e[%dA' "$((n + 1))" >&"$uifd"
+		printf '\e[2K%s\n' "$prompt" >&"$uifd"
+		for (( i = 0; i < n; i++ )); do
+			if (( i == sel )); then
+				printf '\e[2K\e[7m > %s \e[0m\n' "${labels[i]}" >&"$uifd"
+			else
+				printf '\e[2K   %s\n' "${labels[i]}" >&"$uifd"
+			fi
+		done
+		drawn=1
+	}
+
+	# Hide cursor and disable auto-wrap while drawing: the redraw math assumes
+	# one label == one physical row, so long labels must be clipped at the right
+	# margin instead of wrapping onto extra rows.
+	printf '\e[?25l\e[?7l' >&"$uifd"
+	trap 'printf "\e[?25h\e[?7h" >&'"$uifd"'; trap - INT; return 130' INT
+
+	__wt_draw
+	while IFS= read -rsn1 -u "$infd" key; do
+		case "$key" in
+			$'\x1b')
+				read -rsn2 -t 0.1 -u "$infd" rest || rest=
+				case "$rest" in
+					'[A') sel=$(( (sel - 1 + n) % n )) ;;
+					'[B') sel=$(( (sel + 1) % n )) ;;
+					'')   sel=-1; break ;;
+				esac
+				;;
+			k) sel=$(( (sel - 1 + n) % n )) ;;
+			j) sel=$(( (sel + 1) % n )) ;;
+			q) sel=-1; break ;;
+			'') break ;;
+		esac
+		__wt_draw
+	done
+
+	trap - INT
+	printf '\e[?25h\e[?7h' >&"$uifd"
+	exec {infd}<&- {uifd}>&-
+
+	(( sel >= 0 )) || return 1
+	printf '%s\n' "${paths[sel]}"
+}
+
+# Print the worktree directory for a branch: a "/" in the branch name becomes
+# "-", so that every worktree stays one level below its parent directory.
+worktree_path() {
+	printf '%s/%s\n' "$1" "${2//\//-}"
+}
+
+# Print the worktree path that has a branch checked out, if any.
+branch_worktree() {
+	local path br
+	while IFS=$'\t' read -r path br; do
+		if [[ "$br" == "$1" ]]; then
+			printf '%s\n' "$path"
+			return 0
+		fi
+	done < <(worktrees)
+	return 1
+}
+
+# Check out a pull request's code in a worktree, on a local branch named like
+# the pull's head branch. GitHub publishes every pull as refs/pull/<n>/head on
+# the base repository, so the author's fork is never needed. refs/wt-pr/<repo>/<n>
+# records the head the last run fetched: a re-run moves the branch to the new
+# head only while the branch still points there, so local commits (and a local
+# branch of the same name that this command did not create) are never touched.
+pr_worktree() {
+	local arg=$1 repo number
+
+	if [[ "$arg" =~ ^https://github\.com/([^/]+/[^/]+)/pull/([0-9]+) ]]; then
+		repo=${BASH_REMATCH[1]}
+		number=${BASH_REMATCH[2]}
+	elif [[ "$arg" =~ ^[0-9]+$ ]]; then
+		repo=$PR_REPO
+		number=$arg
+	else
+		echo "wt: expected a pull number or a github.com pull URL, got '$arg'" >&2
+		exit 1
+	fi
+
+	local info branch state author title
+	info=$(gh pr view "$number" --repo "$repo" --json author,headRefName,state,title \
+		--template '{{.headRefName}}{{"\t"}}{{.state}}{{"\t"}}{{.author.login}}{{"\t"}}{{.title}}')
+	IFS=$'\t' read -r branch state author title <<< "$info"
+
+	echo "→ $repo#$number [$state] $author: $title"
+	[[ "$state" == "OPEN" ]] || echo "wt: the pull is $state, checking out its last head anyway" >&2
+
+	git -C "$PORTAL" fetch "git@github.com:$repo.git" "refs/pull/$number/head"
+
+	local head record recorded current target dir
+	dir=$(worktree_path "$PR_DIR" "$branch")
+	head=$(git -C "$PORTAL" rev-parse FETCH_HEAD)
+	record="refs/wt-pr/$repo/$number"
+
+	if ! git -C "$PORTAL" show-ref --verify --quiet "refs/heads/$branch"; then
+		require_free_space "$PR_DIR"
+		echo "→ disk: $(free_space "$PR_DIR")"
+		git -C "$PORTAL" branch "$branch" "$head"
+		git -C "$PORTAL" update-ref "$record" "$head"
+		git -C "$PORTAL" worktree add "$dir" "$branch"
+
+		maybe_bootstrap "$dir" || \
+			echo "wt: bootstrap failed — fix the cause and run 'wt bootstrap $branch'" >&2
+		echo ""
+		echo "→ cd $dir"
+		echo "→ disk: $(free_space "$PR_DIR")"
+		return 0
+	fi
+
+	recorded=$(git -C "$PORTAL" rev-parse --quiet --verify "$record" || true)
+	current=$(git -C "$PORTAL" rev-parse "refs/heads/$branch")
+
+	if [[ -z "$recorded" ]]; then
+		echo "wt: a local branch '$branch' already exists and 'wt pr' did not create it — not touching it" >&2
+		exit 1
+	fi
+
+	if [[ "$current" != "$recorded" && "$current" != "$head" ]]; then
+		echo "wt: '$branch' has commits the pull does not have — not updating it" >&2
+		exit 1
+	fi
+
+	if target=$(branch_worktree "$branch"); then
+		if [[ "$current" == "$head" ]]; then
+			echo "→ $branch is already at the pull's head"
+		else
+			# --keep refuses instead of discarding uncommitted changes.
+			git -C "$target" reset --keep "$head"
+			echo "→ $branch updated to the pull's head; run 'wt bootstrap $branch' if the update brought in a rebase"
+		fi
+		git -C "$PORTAL" update-ref "$record" "$head"
+		echo ""
+		echo "→ cd $target"
+		return 0
+	fi
+
+	require_free_space "$PR_DIR"
+	echo "→ disk: $(free_space "$PR_DIR")"
+	git -C "$PORTAL" branch --force "$branch" "$head"
+	git -C "$PORTAL" update-ref "$record" "$head"
+	git -C "$PORTAL" worktree add "$dir" "$branch"
+
+	maybe_bootstrap "$dir" || \
+		echo "wt: bootstrap failed — fix the cause and run 'wt bootstrap $branch'" >&2
+	echo ""
+	echo "→ cd $dir"
+	echo "→ disk: $(free_space "$PR_DIR")"
+}
+
+cmd=${1:-list}
+shift || true
+
+case "$cmd" in
+	new)
+		[[ $# -ge 1 ]] || { usage; exit 1; }
+		branch=$1
+		base=${2:-master}
+		dir=$(worktree_path "$WT_DIR" "$branch")
+		require_free_space "$WT_DIR"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		git -C "$PORTAL" fetch "$REMOTE" "$base"
+		git -C "$PORTAL" worktree add -b "$branch" "$dir" "$REMOTE/$base"
+
+		maybe_bootstrap "$dir" || \
+			echo "wt: bootstrap failed — fix the cause and run 'wt bootstrap $branch'" >&2
+		echo ""
+		echo "→ cd $dir"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		;;
+	track)
+		[[ $# -ge 1 ]] || { usage; exit 1; }
+		branch=$1
+		dir=$(worktree_path "$WT_DIR" "$branch")
+		require_free_space "$WT_DIR"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		git -C "$PORTAL" fetch "$REMOTE" "$branch"
+		git -C "$PORTAL" worktree add "$dir" "$REMOTE/$branch"
+
+		maybe_bootstrap "$dir" || \
+			echo "wt: bootstrap failed — fix the cause and run 'wt bootstrap $branch'" >&2
+		echo ""
+		echo "→ cd $dir"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		;;
+	local)
+		[[ $# -ge 1 ]] || { usage; exit 1; }
+		branch=$1
+		dir=$(worktree_path "$WT_DIR" "$branch")
+		require_free_space "$WT_DIR"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		git -C "$PORTAL" worktree add "$dir" "$branch"
+
+		maybe_bootstrap "$dir" || \
+			echo "wt: bootstrap failed — fix the cause and run 'wt bootstrap $branch'" >&2
+		echo ""
+		echo "→ cd $dir"
+		echo "→ disk: $(free_space "$WT_DIR")"
+		;;
+	pr)
+		[[ $# -ge 1 ]] || { usage; exit 1; }
+		pr_worktree "$1"
+		;;
+	rm|remove)
+		if [[ $# -ge 1 ]]; then
+			target=$(resolve_worktree "$1") || {
+				echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+				exit 1
+			}
+		else
+			target=$(pick_worktree "Remove which worktree?" exclude-main) || true
+		fi
+		[[ -n "${target:-}" ]] || { echo "wt: cancelled" >&2; exit 0; }
+		git -C "$PORTAL" worktree remove "$target"
+		echo "→ removed $target (branch kept)"
+		;;
+	list|ls)
+		git -C "$PORTAL" worktree list
+		;;
+	cd)
+		if [[ $# -ge 1 ]]; then
+			target=$(resolve_worktree "$1") || {
+				echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+				exit 1
+			}
+		else
+			target=$(pick_worktree "cd to which worktree?") || true
+		fi
+		[[ -n "${target:-}" ]] || { echo "wt: cancelled" >&2; exit 0; }
+		echo "cd $target"
+		;;
+	bundle|b)
+		if [[ $# -ge 1 ]]; then
+			target=$(resolve_worktree "$1") || {
+				echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+				exit 1
+			}
+		else
+			target=$(current_worktree) || \
+				target=$(pick_worktree "Bundle of which worktree?") || true
+		fi
+		[[ -n "${target:-}" ]] || { echo "wt: cancelled" >&2; exit 0; }
+		bundle=$(bundle_dir "$target")
+		if [[ ! -d "$bundle" ]]; then
+			echo "wt: no bundle at $bundle (build the worktree first)" >&2
+			exit 1
+		fi
+		echo "cd $bundle"
+		;;
+	bundles)
+		bundles_status
+		;;
+	bootstrap)
+		if [[ $# -ge 1 ]]; then
+			target=$(resolve_worktree "$1") || {
+				echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+				exit 1
+			}
+		else
+			target=$(current_worktree) || \
+				target=$(pick_worktree "Bootstrap which worktree?") || true
+		fi
+		[[ -n "${target:-}" ]] || { echo "wt: cancelled" >&2; exit 0; }
+		bootstrap_worktree "$target"
+		;;
+	build)
+		[[ $# -ge 1 ]] || { usage; exit 1; }
+		run_locked "$@"
+		;;
+	lock)
+		sub=${1:-status}
+		shift || true
+		case "$sub" in
+			status)    lock_status ;;
+			acquire)   lock_acquire "$@" ;;
+			idle)      lock_idle ;;
+			release)   lock_release "$@" ;;
+			run)       lock_run "$@" ;;
+			preflight) lock_preflight ;;
+			*)         usage; exit 1 ;;
+		esac
+		;;
+	cache)
+		sub=${1:-status}
+		shift || true
+		case "$sub" in
+			status)
+				echo "shared caches:"
+				for rel in "${SHARED_CACHES[@]}"; do
+					printf '  %-22s %s %s\n' "$rel" \
+						"$(du -sh "$(cache_source "$rel")/" 2>/dev/null | cut -f1 || echo "-")" \
+						"$(cache_source "$rel")"
+				done
+				echo ""
+				echo "linked worktrees:"
+				while IFS=$'\t' read -r path br; do
+					linked=0
+					for rel in "${SHARED_CACHES[@]}"; do
+						if [[ "$(readlink "$path/.gradle/$rel")" == "$(cache_source "$rel")" ]]; then
+							linked=$((linked + 1))
+						fi
+					done
+					printf '  %-46s %s/%s\n' "${path##*/}" "$linked" "${#SHARED_CACHES[@]}"
+				done < <(worktrees)
+				;;
+			link)
+				# No argument links every worktree, which is what converting an
+				# existing checkout to the shared store amounts to. A worktree with a
+				# live Gradle process is reported and skipped rather than failing the
+				# whole sweep.
+				if [[ $# -ge 1 ]]; then
+					target=$(resolve_worktree "$1") || {
+						echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+						exit 1
+					}
+					link_shared_caches "$target"
+				else
+					while IFS=$'\t' read -r path br; do
+						echo "${path##*/}"
+						link_shared_caches "$path" || true
+					done < <(worktrees)
+				fi
+				;;
+			unlink)
+				[[ $# -ge 1 ]] || { echo "wt: cache unlink needs a worktree name" >&2; exit 1; }
+				target=$(resolve_worktree "$1") || {
+					echo "wt: no worktree matches '$1' (see 'wt list')" >&2
+					exit 1
+				}
+				if worktree_build_running "$target"; then
+					echo "wt: a Gradle process is live in $target — stop it first" >&2
+					exit 1
+				fi
+				# Leave an empty real directory behind: Gradle refills it on the next
+				# build, and the shared store keeps serving the other worktrees.
+				for rel in "${SHARED_CACHES[@]}"; do
+					if [[ -L "$target/.gradle/$rel" ]]; then
+						rm "$target/.gradle/$rel"
+						mkdir -p "$target/.gradle/$rel"
+						echo "→ unlinked $rel"
+					fi
+				done
+				;;
+			*)
+				usage
+				exit 1
+				;;
+		esac
+		;;
+	prune)
+		git -C "$PORTAL" worktree prune -v
+		;;
+	-h|--help|help)
+		usage
+		;;
+	*)
+		usage
+		exit 1
+		;;
+esac

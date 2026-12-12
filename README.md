@@ -438,8 +438,9 @@ Spyhop owns its checkpoints, skills, and the scripts of its subagents, in
 [`src/spyhop/claude/scripts/`](src/spyhop/claude/scripts/). Claude Code reads
 them from `~/.claude/agents/`, `~/.claude/skills/`, and `~/.claude/scripts/`.
 Spyhop also owns commands for the worktrees of the agents, in
-[`src/spyhop/claude/bin/`](src/spyhop/claude/bin/), such as `agents-sync`, which
-keeps the worktrees of the agents and their bundles on the master of today. They go in
+[`src/spyhop/claude/bin/`](src/spyhop/claude/bin/), such as `wt`, which
+manages the worktrees of Liferay Portal, and `agents-sync`, which keeps the
+worktrees of the agents and their bundles on the master of today. They go in
 `~/.local/bin/`. Link all of them:
 
 ```sh
