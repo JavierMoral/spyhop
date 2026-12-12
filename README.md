@@ -436,8 +436,11 @@ Spyhop owns its checkpoints, skills, and the scripts of its subagents, in
 [`src/spyhop/claude/agents/`](src/spyhop/claude/agents/),
 [`src/spyhop/claude/skills/`](src/spyhop/claude/skills/), and
 [`src/spyhop/claude/scripts/`](src/spyhop/claude/scripts/). Claude Code reads
-them from `~/.claude/agents/`, `~/.claude/skills/`, and `~/.claude/scripts/`,
-so link them there:
+them from `~/.claude/agents/`, `~/.claude/skills/`, and `~/.claude/scripts/`.
+Spyhop also owns commands for the worktrees of the agents, in
+[`src/spyhop/claude/bin/`](src/spyhop/claude/bin/), such as `agents-sync`, which
+keeps the worktrees of the agents and their bundles on the master of today. They go in
+`~/.local/bin/`. Link all of them:
 
 ```sh
 spyhop claude install
@@ -572,7 +575,7 @@ knowledge:
 | `spyhop stats [AGENT]` | Show the runs and the agents of the last days. With an agent, show how its tokens and its time change, period by period. `--profile` shows where the agent can improve. `--by day\|week\|month`, `--source pipeline\|eval\|all`, `--csv` for other tools. |
 | `spyhop doctor` | Check the configuration and everything that Spyhop needs to run. |
 | `spyhop config init` | Create the configuration and the credentials file. |
-| `spyhop claude install` | Link the subagents, skills, and scripts of Spyhop in `~/.claude`. |
+| `spyhop claude install` | Link the subagents, skills, and scripts of Spyhop in `~/.claude`, and its commands in `~/.local/bin`. |
 | `spyhop service install` / `uninstall` | Install and start, or remove, the systemd user service. |
 | `spyhop version` | Print the version of Spyhop. |
 

@@ -20,6 +20,7 @@ from spyhop.config.paths import (
     bundled_claude_dir,
     claude_agents_dir,
     claude_dir,
+    local_bin_dir,
     systemd_user_unit_file,
     user_templates_dir,
 )
@@ -315,11 +316,15 @@ def _check_templates(settings: Settings, user_templates: Path | None = None) -> 
     )
 
 
-def _check_claude_links(bundled: Path | None = None, claude: Path | None = None) -> Check:
+def _check_claude_links(
+    bundled: Path | None = None, claude: Path | None = None, local_bin: Path | None = None
+) -> Check:
     """Each subagent, skill, and script directory of Spyhop must be a link in ~/.claude to its
-    file in Spyhop, or Claude Code runs another version or none."""
+    file in Spyhop, and each command a link in ~/.local/bin, or another version runs or none."""
 
-    files = claude_files(bundled or bundled_claude_dir(), claude or claude_dir())
+    files = claude_files(
+        bundled or bundled_claude_dir(), claude or claude_dir(), local_bin or local_bin_dir()
+    )
     missing = [str(target) for source, target in files if not is_linked(source, target)]
 
     if missing:
@@ -332,7 +337,7 @@ def _check_claude_links(bundled: Path | None = None, claude: Path | None = None)
     return Check(
         Level.OK,
         "claude links",
-        f"{len(files)} subagents, skills, and script directories are linked",
+        f"{len(files)} subagents, skills, script directories, and commands are linked",
     )
 
 

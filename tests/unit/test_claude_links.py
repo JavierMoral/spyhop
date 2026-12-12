@@ -14,15 +14,18 @@ def bundled(tmp_path: Path) -> Path:
     (root / "agents" / "checkpoint-security.md").write_text("agent")
     (root / "skills" / "recall").mkdir(parents=True)
     (root / "scripts" / "reviewer").mkdir(parents=True)
+    (root / "bin").mkdir()
+    (root / "bin" / "agents-sync").write_text("command")
 
     return root
 
 
-def test_agents_skills_and_scripts_are_linked(tmp_path: Path) -> None:
+def test_agents_skills_scripts_and_commands_are_linked(tmp_path: Path) -> None:
     root = bundled(tmp_path)
     claude = tmp_path / "claude"
+    local_bin = tmp_path / "bin"
 
-    links = link_claude_files(root, claude)
+    links = link_claude_files(root, claude, local_bin)
 
     assert links == [
         Link(
@@ -32,9 +35,11 @@ def test_agents_skills_and_scripts_are_linked(tmp_path: Path) -> None:
         ),
         Link(claude / "skills" / "recall", root / "skills" / "recall", True),
         Link(claude / "scripts" / "reviewer", root / "scripts" / "reviewer", True),
+        Link(local_bin / "agents-sync", root / "bin" / "agents-sync", True),
     ]
     assert (claude / "agents" / "checkpoint-security.md").read_text() == "agent"
     assert (claude / "skills" / "recall").readlink() == root / "skills" / "recall"
+    assert (local_bin / "agents-sync").read_text() == "command"
 
 
 def test_an_old_link_is_replaced(tmp_path: Path) -> None:
@@ -44,7 +49,7 @@ def test_an_old_link_is_replaced(tmp_path: Path) -> None:
     target.parent.mkdir(parents=True)
     target.symlink_to(tmp_path / "removed.md")
 
-    link_claude_files(root, tmp_path / "claude")
+    link_claude_files(root, tmp_path / "claude", tmp_path / "bin")
 
     assert target.readlink() == root / "agents" / "checkpoint-security.md"
 
@@ -56,7 +61,7 @@ def test_a_file_that_is_not_a_link_is_kept(tmp_path: Path) -> None:
     target.parent.mkdir(parents=True)
     target.write_text("mine")
 
-    [link, *_] = link_claude_files(root, tmp_path / "claude")
+    [link, *_] = link_claude_files(root, tmp_path / "claude", tmp_path / "bin")
 
     assert link.linked is False
     assert target.read_text() == "mine"

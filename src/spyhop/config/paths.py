@@ -88,9 +88,15 @@ def claude_agents_dir() -> Path:
     return claude_dir() / "agents"
 
 
+def local_bin_dir() -> Path:
+    # The commands of Spyhop are linked here, in the PATH of the user.
+
+    return expand_path("~/.local/bin")
+
+
 def bundled_claude_dir() -> Path:
-    """The subagents, skills, and scripts that Spyhop owns, in agents/,
-    skills/, and scripts/."""
+    """The subagents, skills, scripts, and commands that Spyhop owns, in
+    agents/, skills/, scripts/, and bin/."""
 
     return Path(__file__).parent.parent / "claude"
 

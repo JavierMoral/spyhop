@@ -23,6 +23,7 @@ from spyhop.config.paths import (
     bundled_claude_dir,
     claude_dir,
     default_config_file,
+    local_bin_dir,
     spyhop_executable,
     systemd_user_unit_file,
 )
@@ -60,9 +61,10 @@ def version() -> None:
 @claude_app.command("install")
 def claude_install() -> None:
     """Link the subagents, skills, and scripts of Spyhop in ~/.claude, so that Claude Code
-    uses them. Run it again after a new installation of Spyhop."""
+    uses them, and its commands in ~/.local/bin. Run it again after a new installation of
+    Spyhop."""
 
-    links = link_claude_files(bundled_claude_dir(), claude_dir())
+    links = link_claude_files(bundled_claude_dir(), claude_dir(), local_bin_dir())
 
     for link in links:
         if link.linked:

@@ -1,0 +1,1045 @@
+#!/usr/bin/env bash
+#
+# agents-sync — keep the agent worktrees and their bundles on today's master.
+#
+# The main checkout's bundle is the golden one: it is built once, from the main
+# checkout, and every worktree under AGENTS_DIR is brought to the commit it was
+# built from by rebasing its branch and copying the bundle over its own.
+#
+#   agents-sync              Rebuild the golden bundle if $REMOTE/master moved,
+#                            then sync every worktree under AGENTS_DIR.
+#   agents-sync --no-build   Sync with the golden bundle as it is.
+#   agents-sync <path|name>  Sync only that worktree, without building. <name>
+#                            is the folder under AGENTS_DIR or the branch.
+#   agents-sync --stamp <commit>
+#                            Record the commit a golden bundle you built by
+#                            hand comes from. Nothing else is done.
+#
+# A worktree is synced only when its bundle's stamp differs from the golden one.
+# Syncing one:
+#
+#   1. Skips it, saying why, when it has uncommitted changes or a rebase in
+#      progress, something runs from it, or its branch carries more than
+#      REFRESH_MAX_COMMITS commits.
+#   2. Rebases its branch onto the golden commit, locally; nothing is pushed.
+#      A conflict aborts the rebase and skips the worktree.
+#   3. Stops what runs from its bundle (Tomcat), then copies the golden bundle
+#      over its own, keeping its portal-ext.properties,
+#      portal-setup-wizard.properties, data/ and logs/, and dropping osgi/state
+#      and Tomcat's work/ and temp/.
+#   4. Runs `wt bootstrap`: portal snapshots and setup-sdk.
+#   5. Deploys the modules its branch changes, except the -test modules.
+#      Changes to portal core are only reported: they need an `ant deploy` by
+#      hand.
+#
+# Every worktree with a bundle, synced or not, then gets ports of its own, so
+# its bundle and its integration tests run next to the others. See apply_ports.
+# It also gets a database and a liferay.home of its own. See isolate_bundle.
+# Before all of this, every worktree links its Gradle dependency cache to the
+# golden checkout's, and every checkout links its build cache to the one that
+# pr-check uses. See link_golden_caches and link_build_cache.
+#
+# At the end, a table gives the status of each worktree: OK, or ACTION when
+# it needs work by hand. A list after the table tells what to do for each
+# ACTION. The exit status is non-zero when one worktree or more has ACTION.
+# The table and the list also go to STATUS_FILE. Each run removes that file
+# first, so it never shows the result of an older run.
+#
+
+set -euo pipefail
+
+PORTAL=/home/jmoral/git/liferay-portal/portal
+GOLDEN=/home/jmoral/git/liferay-portal/bundles
+AGENTS_DIR=/home/jmoral/git/liferay-portal/agents
+REMOTE=upstream
+
+# Inside every bundle: the commit it was built from. While the golden bundle is
+# being built it says "building", so a sync never copies a half-built bundle.
+STAMP=.golden-sha
+
+# Shared with wt: the build lock, so a golden build never overlaps another heavy
+# build.
+SHARED_DIR=/home/jmoral/git/liferay-portal/.wt-shared
+BUILD_LOCK="$SHARED_DIR/build.lock"
+BUILD_HOLDER="$SHARED_DIR/build.holder"
+LOG="$SHARED_DIR/agents-sync.log"
+
+# The table of the last run. See main.
+STATUS_FILE="$AGENTS_DIR/agents-sync-status.txt"
+
+# A branch off a release branch carries thousands of commits on top of master;
+# rebasing it onto master would wreck it.
+REFRESH_MAX_COMMITS=${AGENTS_SYNC_MAX_COMMITS:-100}
+
+# Each worktree gets a number N, kept in agents/<name>/.ports, outside the
+# bundle that every sync overwrites. Its ports are the golden bundle's plus
+# PORT_STEP * N, except the Elasticsearch sidecar's, which is 9201 + N. N stays
+# at most MAX_PORT_OFFSET. The numbers in SKIPPED_PORT_OFFSETS are never given:
+# with them, the JPDA and shutdown ports fall on the sidecars' HTTP ports
+# (9201 + N) or transport ports (9300 and up).
+# Subdirectories of <worktree>/.gradle that link to the same ones in PORTAL/.gradle.
+# See link_golden_caches.
+GOLDEN_CACHES=(caches/modules-2)
+
+# The build cache of every checkout, the golden one included, links to the
+# directory that the pr-check skill links it to. See link_build_cache.
+BUILD_CACHE=caches/build-cache-1
+SHARED_BUILD_CACHE=${SHARED_GRADLE_CACHE:-$HOME/.liferay/gradle-build-cache}
+
+PORTS_FILE=.ports
+PORTS_LOCK="$SHARED_DIR/ports.lock"
+PORT_STEP=100
+MAX_PORT_OFFSET=32
+SKIPPED_PORT_OFFSETS=(12 13)
+
+WT=$(command -v wt || echo /home/jmoral/.local/bin/wt)
+
+mkdir -p "$SHARED_DIR"
+
+log() {
+	printf '%s\n' "$*" >&2
+}
+
+die() {
+	log "agents-sync: $*"
+	exit 1
+}
+
+# Run a command holding wt's build lock, waiting for it when another build has it.
+run_locked() {
+	local lockfd
+
+	exec {lockfd}>"$BUILD_LOCK"
+
+	if ! flock -n "$lockfd"; then
+		log "→ waiting for the build lock, held by: $(cat "$BUILD_HOLDER" 2>/dev/null || echo "another build")"
+
+		flock "$lockfd"
+	fi
+
+	printf '%s — %s (pid %s)\n' "$*" "$(pwd -P)" "$$" > "$BUILD_HOLDER"
+
+	local status=0
+
+	"$@" || status=$?
+
+	rm -f "$BUILD_HOLDER"
+	exec {lockfd}>&-
+
+	return "$status"
+}
+
+pgid_of() {
+	ps -o pgid= -p "$1" 2>/dev/null | tr -d ' '
+}
+
+# A Gradle daemon leads its own process group, and its workers stay in it.
+in_gradle_daemon_group() {
+	local pgid
+
+	pgid=$(pgid_of "$1")
+
+	[[ -n "$pgid" ]] && \
+		grep -qa 'org.gradle.launcher.daemon.bootstrap.GradleDaemon' "/proc/$pgid/cmdline" 2>/dev/null
+}
+
+# PIDs of processes working from a directory: whose command line mentions it.
+# Left out are agents-sync itself (its process group, subshells included, may
+# carry the path in its arguments) and Gradle daemons with their workers, which
+# outlive every build by org.gradle.daemon.idletimeout; a build in progress
+# still shows as the gradlew or ant client talking to the daemon. Claude Code
+# sessions are also left out; the commands that they start are not.
+running_from() {
+	local pid own_pgid
+
+	own_pgid=$(pgid_of $$)
+
+	for pid in $(pgrep -f -- "$1/" || true); do
+		if [[ "$(pgid_of "$pid")" == "$own_pgid" ]] || in_gradle_daemon_group "$pid" || \
+			[[ "$(cat "/proc/$pid/comm" 2>/dev/null)" == "claude" ]]; then
+			continue
+		fi
+
+		printf '%s\n' "$pid"
+	done
+}
+
+# Stop the idle Gradle daemons of a worktree, workers included: `wt bootstrap`
+# refuses to relink caches under a live one.
+stop_gradle_daemons() {
+	local wt=$1 pid groups=() alive
+
+	for pid in $(pgrep -f -- "$wt/" || true); do
+		if in_gradle_daemon_group "$pid"; then
+			groups+=("$(pgid_of "$pid")")
+		fi
+	done
+
+	(( ${#groups[@]} )) || return 0
+
+	mapfile -t groups < <(printf '%s\n' "${groups[@]}" | sort -u)
+
+	log "→ stopping ${#groups[@]} idle Gradle daemon(s)"
+
+	for pid in "${groups[@]}"; do
+		kill -- "-$pid" 2>/dev/null || true
+	done
+
+	for _ in {1..20}; do
+		alive=0
+
+		for pid in "${groups[@]}"; do
+			if kill -0 -- "-$pid" 2>/dev/null; then
+				alive=1
+			fi
+		done
+
+		(( alive )) || return 0
+
+		sleep 0.5
+	done
+
+	for pid in "${groups[@]}"; do
+		kill -9 -- "-$pid" 2>/dev/null || true
+	done
+}
+
+# Stop the processes that run from a bundle: Tomcat and its Elasticsearch
+# sidecar. SIGTERM lets Tomcat shut down; SIGKILL follows after 60 seconds.
+stop_bundle() {
+	local bundle=$1 pids
+
+	pids=$(running_from "$bundle" | tr '\n' ' ')
+
+	[[ -n "$pids" ]] || return 0
+
+	log "→ stopping the bundle (pid ${pids% })"
+
+	kill $pids 2>/dev/null || true
+
+	for _ in {1..120}; do
+		[[ -n "$(running_from "$bundle")" ]] || return 0
+
+		sleep 0.5
+	done
+
+	log "→ the bundle did not stop in 60 seconds — killing it"
+
+	kill -9 $(running_from "$bundle") 2>/dev/null || true
+
+	sleep 1
+
+	[[ -z "$(running_from "$bundle")" ]]
+}
+
+golden_stamp() {
+	cat "$GOLDEN/$STAMP" 2>/dev/null || true
+}
+
+# Same resolution as build-common.xml: the first of these files that sets
+# app.server.tomcat.version gives its value.
+tomcat_version() {
+	local file
+
+	for file in "$USER" "${COMPUTERNAME:-}" "${HOST:-}" "${HOSTNAME:-}" ""; do
+		file="$PORTAL/app.server${file:+.$file}.properties"
+
+		if [[ -f "$file" ]] && grep -qE '^[[:space:]]*app\.server\.tomcat\.version[[:space:]]*=' "$file"; then
+			sed -n 's/^[[:space:]]*app\.server\.tomcat\.version[[:space:]]*=[[:space:]]*//p' "$file" | \
+				tail -n1 | tr -d '[:space:]'
+			return 0
+		fi
+	done
+}
+
+# Build the golden bundle from $REMOTE/master, unless it already is.
+build_golden() {
+	local branch dir head target version
+
+	git -C "$PORTAL" fetch --quiet "$REMOTE" master
+
+	target=$(git -C "$PORTAL" rev-parse "$REMOTE/master")
+
+	if [[ "$(golden_stamp)" == "$target" ]]; then
+		log "→ golden bundle already at $REMOTE/master (${target:0:13})"
+		return 0
+	fi
+
+	branch=$(git -C "$PORTAL" symbolic-ref --quiet --short HEAD || true)
+
+	[[ "$branch" == master ]] || \
+		die "$PORTAL is on '${branch:-a detached HEAD}', not master — not building the golden bundle"
+
+	[[ -z "$(git -C "$PORTAL" status --porcelain --untracked-files=no)" ]] || \
+		die "$PORTAL has uncommitted changes — not building the golden bundle"
+
+	[[ -z "$(running_from "$GOLDEN")" ]] || \
+		die "something runs from $GOLDEN (Tomcat?) — stop it first"
+
+	git -C "$PORTAL" merge --quiet --ff-only "$REMOTE/master" || \
+		die "$PORTAL's master has diverged from $REMOTE/master — not building the golden bundle"
+
+	head=$(git -C "$PORTAL" rev-parse HEAD)
+
+	version=$(tomcat_version)
+
+	[[ -n "$version" ]] || \
+		die "no app.server.tomcat.version in $PORTAL/app.server*.properties — not building the golden bundle"
+
+	# The build unzips a new Tomcat version next to the old one. Remove the
+	# old one, so the copy to the worktrees does not bring it.
+	for dir in "$GOLDEN"/tomcat-*/; do
+		if [[ -d "$dir" && "$(basename "$dir")" != "tomcat-$version" ]]; then
+			log "→ removing $dir: the build uses tomcat-$version"
+			rm -rf -- "$dir"
+		fi
+	done
+
+	log "→ building the golden bundle at ${head:0:13} (logging to $LOG)"
+
+	mkdir -p "$GOLDEN"
+	echo building > "$GOLDEN/$STAMP"
+
+	if ! (cd "$PORTAL" && run_locked ant all install-portal-snapshots) < /dev/null 2>&1 | tee "$LOG"; then
+		die "the golden build failed — see $LOG"
+	fi
+
+	echo "$head" > "$GOLDEN/$STAMP"
+
+	log "→ golden bundle built at ${head:0:13}"
+}
+
+# Without a build, the golden bundle must already say what it was built from.
+# The main checkout's current commit is no evidence: it moves without the bundle.
+check_golden() {
+	local stamp
+
+	stamp=$(golden_stamp)
+
+	[[ "$stamp" != building ]] || \
+		die "the golden bundle is half built — run agents-sync to rebuild it"
+
+	[[ -n "$stamp" ]] || \
+		die "the golden bundle has no stamp — run 'agents-sync --stamp <commit>' with the commit you built it from, or agents-sync to rebuild it"
+}
+
+# Record the commit a bundle built by hand comes from.
+stamp_golden() {
+	local sha
+
+	[[ -d "$GOLDEN" ]] || die "no golden bundle at $GOLDEN"
+
+	sha=$(git -C "$PORTAL" rev-parse --verify --quiet "$1^{commit}") || \
+		die "'$1' is not a commit"
+
+	echo "$sha" > "$GOLDEN/$STAMP"
+
+	log "→ stamped the golden bundle with ${sha:0:13}"
+}
+
+# Same resolution as wt and Liferay: app.server.parent.dir in the worktree's
+# app.server.properties, by default <worktree>/../bundles.
+bundle_dir() {
+	local wt=$1 raw token='${project.dir}'
+
+	raw=$(sed -n 's/^[[:space:]]*app\.server\.parent\.dir[[:space:]]*=[[:space:]]*//p' \
+		"$wt/app.server.properties" 2>/dev/null | tail -n1)
+	[[ -n "$raw" ]] || raw="$token/../bundles"
+	raw=${raw//"$token"/$wt}
+
+	readlink -m "$raw"
+}
+
+# The modules a branch changes since the golden commit: the closest directory
+# with a bnd.bnd above each changed file under modules/. Modules with a name
+# that ends in -test are not deployed.
+changed_modules() {
+	local wt=$1 golden=$2 file dir
+
+	git -C "$wt" diff --name-only "$golden" HEAD | while read -r file; do
+		dir=$(dirname "$file")
+
+		while [[ "$dir" == modules/* ]]; do
+			if [[ -f "$wt/$dir/bnd.bnd" ]]; then
+				[[ "$dir" == *-test ]] || printf '%s\n' "$dir"
+				break
+			fi
+
+			dir=$(dirname "$dir")
+		done
+	done | sort -u
+}
+
+changed_core() {
+	git -C "$1" diff --name-only "$2" HEAD | \
+		grep -E '^(portal-impl|portal-kernel|portal-web|portal-test|portal-test-integration|util-[a-z-]+)/' | \
+		cut -d/ -f1 | sort -u || true
+}
+
+# The worktree's number N: the one recorded in its folder, else the lowest one
+# no other worktree has. The lock keeps two syncs from taking the same one.
+port_offset() {
+	local folder file fd n
+
+	folder=$(dirname "$1")
+	file="$folder/$PORTS_FILE"
+
+	exec {fd}>"$PORTS_LOCK"
+	flock "$fd"
+
+	if [[ ! -s "$file" ]]; then
+		n=1
+
+		while grep -qsx "$n" "$AGENTS_DIR"/*/"$PORTS_FILE" || [[ " ${SKIPPED_PORT_OFFSETS[*]} " == *" $n "* ]]; do
+			n=$(( n + 1 ))
+		done
+
+		echo "$n" > "$file"
+	fi
+
+	exec {fd}>&-
+
+	cat "$file"
+}
+
+# Give the worktree's bundle and its Gradle build the ports of number N:
+#
+#   - Tomcat's shutdown, HTTP and HTTPS ports, in conf/server.xml.
+#   - JPDA, remote JMX and the Gogo shell, in bin/setenv.sh. The Gogo shell
+#     port goes in an environment variable because those override every
+#     properties file, portal-developer.properties included. testIntegration
+#     deploys the test modules through remote JMX.
+#   - The Arquillian connector that integration tests talk to, and the Data
+#     Guard connector, in osgi/configs.
+#   - The Glowroot web port, in glowroot/admin.json. Glowroot runs only when
+#     Tomcat starts with `catalina.sh glowroot`.
+#   - The Elasticsearch sidecar's HTTP port, 9201 + N, in osgi/configs. Not
+#     AUTO: a sidecar that starts first would take 9201 from the golden bundle,
+#     whose sidecar then fails. The sidecars run as single nodes, and each one
+#     takes the first free transport port from 9300.
+#   - <worktree>/.gradle/init.d, which only this worktree's gradlew reads: the
+#     port testIntegration checks for a running portal, its JMX port, and the
+#     Arquillian port.
+#   - PORTAL_URL in modules/test/playwright/.env.local, which Playwright reads
+#     after .env and lets override everything else. Other lines stay.
+#   - <worktree>/CLAUDE.local.md, which Claude Code reads in the worktree and
+#     Git ignores: the bundle, the ports, these changes, and why `ant all`
+#     must not run there.
+#
+# Each step rewrites its values, so running it again changes nothing.
+apply_ports() {
+	local wt=$1 bundle n server_xml setenv http shutdown https jpda jmx gogo arquillian data_guard glowroot sidecar
+
+	bundle=$(bundle_dir "$wt")
+	server_xml=$(ls "$bundle"/tomcat-*/conf/server.xml 2>/dev/null | head -n1)
+
+	if [[ -z "$server_xml" ]]; then
+		PORTS="no bundle, no ports"
+		return 0
+	fi
+
+	n=$(port_offset "$wt")
+
+	if (( n > MAX_PORT_OFFSET )); then
+		PORTS="no ports: number $n is above $MAX_PORT_OFFSET — remove worktrees you no longer use"
+		return 1
+	fi
+
+	if [[ " ${SKIPPED_PORT_OFFSETS[*]} " == *" $n "* ]]; then
+		PORTS="no ports: number $n collides with the Elasticsearch sidecars — delete $(dirname "$wt")/$PORTS_FILE and sync again"
+		return 1
+	fi
+
+	shutdown=$(( 8005 + PORT_STEP * n ))
+	http=$(( 8080 + PORT_STEP * n ))
+	https=$(( 8443 + PORT_STEP * n ))
+	jpda=$(( 8000 + PORT_STEP * n ))
+	jmx=$(( 8099 + PORT_STEP * n ))
+	gogo=$(( 11311 + PORT_STEP * n ))
+	arquillian=$(( 32763 + PORT_STEP * n ))
+	data_guard=$(( 42763 + PORT_STEP * n ))
+	glowroot=$(( 4000 + PORT_STEP * n ))
+	sidecar=$(( 9201 + n ))
+
+	SHUTDOWN=$shutdown HTTP=$http HTTPS=$https perl -0pi -e '
+		s{(<Server\b[^>]*?\bport=")\d+}{$1$ENV{SHUTDOWN}}g;
+		s{<Connector\b[^>]*>}{
+			my $connector = $&;
+			if ($connector !~ /AJP/) {
+				my $port = $connector =~ /SSLEnabled="true"/ ? $ENV{HTTPS} : $ENV{HTTP};
+				$connector =~ s/\bport="\d+"/port="$port"/;
+				$connector =~ s/\bredirectPort="\d+"/redirectPort="$ENV{HTTPS}"/;
+			}
+			$connector
+		}ge;
+	' "$server_xml" || return 1
+
+	setenv="$(dirname "$(dirname "$server_xml")")/bin/setenv.sh"
+
+	sed -i '/^# agents-sync ports: begin/,/^# agents-sync ports: end/d' "$setenv"
+
+	cat >> "$setenv" <<-EOF
+		# agents-sync ports: begin
+		JPDA_ADDRESS="$jpda"
+		CATALINA_OPTS="\$CATALINA_OPTS -Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.port=$jmx -Dcom.sun.management.jmxremote.ssl=false"
+		export LIFERAY_MODULE_PERIOD_FRAMEWORK_PERIOD_PROPERTIES_PERIOD_OSGI_PERIOD_CONSOLE="localhost:$gogo"
+		# agents-sync ports: end
+	EOF
+
+	mkdir -p "$bundle/osgi/configs" "$wt/.gradle/init.d"
+
+	echo "port=\"$arquillian\"" > \
+		"$bundle/osgi/configs/com.liferay.arquillian.extension.junit.bridge.connector.ArquillianConnector.config"
+	echo "port=\"$data_guard\"" > \
+		"$bundle/osgi/configs/com.liferay.data.guard.connector.DataGuardConnector.config"
+	echo "sidecarHttpPort=\"$sidecar\"" > \
+		"$bundle/osgi/configs/com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config"
+
+	if [[ -f "$bundle/glowroot/admin.json" ]]; then
+		jq --tab ".web.port = $glowroot" "$bundle/glowroot/admin.json" > "$bundle/glowroot/admin.json.tmp" || return 1
+		mv "$bundle/glowroot/admin.json.tmp" "$bundle/glowroot/admin.json"
+	fi
+
+	cat > "$wt/.gradle/init.d/agents-ports.gradle" <<-EOF
+		// Written by agents-sync: this worktree's bundle listens on HTTP $http and
+		// on JMX $jmx and on Arquillian $arquillian, not on the golden bundle's
+		// 8080, 8099 and 32763.
+		gradle.projectsEvaluated {
+		    allprojects {
+		        def tomcat = extensions.findByName("testIntegrationTomcat")
+
+		        if (tomcat != null) {
+		            tomcat.jmxRemotePort = $jmx
+		            tomcat.portNumber = $http
+		        }
+
+		        tasks.matching { it.name == "testIntegration" }.configureEach {
+		            systemProperty "liferay.arquillian.port", "$arquillian"
+		        }
+		    }
+		}
+	EOF
+
+	local playwright_env="$wt/modules/test/playwright/.env.local"
+
+	if [[ -d "$(dirname "$playwright_env")" ]]; then
+		touch "$playwright_env"
+		sed -i '/^PORTAL_URL=/d' "$playwright_env"
+		echo "PORTAL_URL=http://localhost:$http" >> "$playwright_env"
+	fi
+
+	local name tomcat db
+
+	name=$(basename "$(dirname "$wt")")
+	tomcat=$(dirname "$(dirname "$server_xml")")
+	db="git_$(basename "$(dirname "$wt")" | grep -oE '^[A-Z][A-Z0-9]*-[0-9]+' | tr 'A-Z-' 'a-z_' || true)"
+
+	cat > "$wt/CLAUDE.local.md" <<-EOF
+		# Bundle and ports of this worktree
+
+		agents-sync writes this file. Do not edit it: the next \`agents-sync\` replaces it.
+
+		- Bundle (liferay.home): \`$bundle\`
+		- Tomcat: \`$tomcat\`
+		- Database: MySQL \`$db\`
+		- Portal URL: http://localhost:$http
+
+		Other worktrees and the golden bundle (\`$GOLDEN\`) run at the same time.
+		Use only this bundle and these ports.
+
+		## Ports
+
+		| Port | This bundle | Golden bundle | File |
+		|---|---|---|---|
+		| Tomcat HTTP | $http | 8080 | \`conf/server.xml\` |
+		| Tomcat HTTPS | $https | 8443 | \`conf/server.xml\` |
+		| Tomcat shutdown | $shutdown | 8005 | \`conf/server.xml\` |
+		| JPDA (debug) | $jpda | 8000 | \`bin/setenv.sh\` |
+		| JMX | $jmx | 8099 | \`bin/setenv.sh\` |
+		| Gogo shell | $gogo | 11311 | \`bin/setenv.sh\` |
+		| Arquillian | $arquillian | 32763 | \`osgi/configs/com.liferay.arquillian.extension.junit.bridge.connector.ArquillianConnector.config\` |
+		| Data Guard | $data_guard | 42763 | \`osgi/configs/com.liferay.data.guard.connector.DataGuardConnector.config\` |
+		| Elasticsearch sidecar | $sidecar | 9201 | \`osgi/configs/com.liferay.portal.search.elasticsearch8.configuration.ElasticsearchConfiguration.config\` |
+		| Glowroot | $glowroot | 4000 | \`glowroot/admin.json\` |
+
+		## Changes to the bundle
+
+		agents-sync copies the golden bundle and then changes these files:
+
+		- \`$server_xml\`: the HTTP, HTTPS and shutdown ports.
+		- \`$tomcat/bin/setenv.sh\`: the block from \`# agents-sync ports: begin\` to \`# agents-sync ports: end\` (JPDA, JMX, Gogo shell).
+		- \`$bundle/osgi/configs\`: the Arquillian, Data Guard and Elasticsearch \`.config\` files.
+		- \`$bundle/glowroot/admin.json\`: the Glowroot port.
+		- \`$bundle/portal-ext.properties\`: \`jdbc.default.url\` (database \`$db\`) and \`liferay.home\`.
+		- \`$bundle/portal-setup-wizard.properties\`: \`liferay.home\`.
+
+		## Changes to this worktree
+
+		Git does not track these files. Do not commit them and do not remove them.
+
+		- \`.gradle/init.d/agents-ports.gradle\`: \`testIntegration\` uses HTTP $http, JMX $jmx and Arquillian $arquillian.
+		- \`modules/test/playwright/.env.local\`: \`PORTAL_URL=http://localhost:$http\`.
+		- \`build.*.properties\` and \`app.server.*.properties\`: copies from the main checkout.
+		- \`.gradle/caches/modules-2\` and \`.gradle/caches/build-cache-1\`: links to shared caches.
+
+		## Do not run \`ant all\`
+
+		\`ant all\` builds the bundle again and writes the default configuration over the changes above.
+		The bundle then uses the ports of the golden bundle:
+
+		- Integration tests fail: Gradle connects to Arquillian port $arquillian, but the bundle listens on 32763.
+		- Tomcat cannot start while the golden bundle or another worktree uses port 8080.
+
+		Use these commands:
+
+		- A changed module: \`$wt/gradlew deploy\` in the module directory.
+		- A change in portal core (\`portal-impl\`, \`portal-kernel\`, \`portal-web\`, \`util-*\`): \`ant deploy\` in that directory.
+
+		Use \`ant all\` only as the last resort. After \`ant all\`, run \`agents-sync $name\` to write the ports again.
+		If you cannot run it, stop and tell the user.
+	EOF
+
+	PORTS="ports +$(( PORT_STEP * n )): http $http, jmx $jmx, gogo $gogo, arquillian $arquillian, data guard $data_guard, glowroot $glowroot, sidecar $sidecar"
+}
+
+# Give the worktree's bundle a database and a liferay.home of its own. The copy
+# of the golden bundle brings the golden bundle's values:
+#
+#   - The MySQL database git_<ticket>, such as git_lpd_112319 for
+#     agents/LPD-112319-…, in jdbc.default.url of portal-ext.properties. The
+#     commented PostgreSQL URL gets the same name. spyhop-remove-worktree
+#     drops the database together with the worktree.
+#   - liferay.home, in portal-setup-wizard.properties and portal-ext.properties.
+#
+# The URL changes before the database is created, so a failure leaves the
+# bundle on a database that does not exist, never on git_master. Running it
+# again changes nothing.
+isolate_bundle() {
+	local wt=$1 bundle key db file
+
+	bundle=$(bundle_dir "$wt")
+
+	if [[ ! -f "$bundle/portal-ext.properties" ]]; then
+		DATABASE="no bundle, no database"
+		return 0
+	fi
+
+	key=$(basename "$(dirname "$wt")" | grep -oE '^[A-Z][A-Z0-9]*-[0-9]+' || true)
+
+	if [[ -z "$key" ]]; then
+		DATABASE="no database: the folder name does not start with a ticket key"
+		return 1
+	fi
+
+	db="git_$(tr 'A-Z-' 'a-z_' <<< "$key")"
+
+	sed -i -E \
+		-e "s|^(jdbc\.default\.url=jdbc:mysql://localhost/)[^?]*|\1$db|" \
+		-e "s|^(#jdbc\.default\.url=jdbc:postgresql://localhost:5432/)[^?]*|\1$db|" \
+		"$bundle/portal-ext.properties"
+
+	for file in "$bundle/portal-ext.properties" "$bundle/portal-setup-wizard.properties"; do
+		if [[ -f "$file" ]]; then
+			sed -i "s|^liferay\.home=.*|liferay.home=$bundle|" "$file"
+		fi
+	done
+
+	if ! mysql -uroot -plportal \
+		-e "create database if not exists $db character set utf8mb4 collate utf8mb4_unicode_ci" \
+		2>> "$LOG"; then
+		DATABASE="database $db failed — see $LOG"
+		return 1
+	fi
+
+	DATABASE="database $db"
+}
+
+# Link the worktree's Gradle dependency cache to the golden checkout's, so the
+# worktree reuses what the golden build downloaded, and its build cache to
+# SHARED_BUILD_CACHE. Liferay's gradlew sets gradle.user.home to
+# <worktree>/.gradle, so each worktree has its own caches otherwise. Only these
+# caches are linked: gradle.properties and .m2 contain absolute paths of the
+# worktree.
+#
+# A link to another place, such as the one wt bootstrap makes to .wt-shared,
+# is replaced. A real dependency cache is removed, because it is only a cache.
+# Idle Gradle daemons of the worktree stop first. A worktree with another
+# process that runs from it is skipped. Running it again changes nothing.
+link_golden_caches() {
+	local wt=$1 rel source target pids
+
+	pids=$(running_from "$wt" | tr '\n' ' ')
+
+	for rel in "${GOLDEN_CACHES[@]}" "$BUILD_CACHE"; do
+		source="$PORTAL/.gradle/$rel"
+		target="$wt/.gradle/$rel"
+
+		if [[ "$rel" == "$BUILD_CACHE" ]]; then
+			source=$SHARED_BUILD_CACHE
+		fi
+
+		if [[ "$(readlink "$target")" == "$source" ]]; then
+			continue
+		fi
+
+		if [[ -n "$pids" ]]; then
+			CACHES="caches not linked: processes running from it (pid ${pids% })"
+			return 1
+		fi
+
+		stop_gradle_daemons "$wt"
+
+		if [[ "$rel" == "$BUILD_CACHE" ]]; then
+			link_build_cache "$wt"
+		else
+			mkdir -p "$source" "$(dirname "$target")"
+			rm -rf -- "$target"
+			ln -s "$source" "$target"
+		fi
+	done
+
+	CACHES="caches linked"
+}
+
+# Link the build cache of a checkout to SHARED_BUILD_CACHE, the way the pr-check
+# skill does. A real directory is merged into it first, so no cached build is
+# lost. The caller makes sure that no build runs from the checkout.
+link_build_cache() {
+	local target="$1/.gradle/$BUILD_CACHE"
+
+	mkdir -p "$SHARED_BUILD_CACHE" "$(dirname "$target")"
+
+	if [[ -d "$target" && ! -L "$target" ]]; then
+		rsync --archive --exclude='*.lock' --ignore-existing "$target/" "$SHARED_BUILD_CACHE/"
+		rm -rf -- "$target"
+	fi
+
+	ln -fns "$SHARED_BUILD_CACHE" "$target"
+}
+
+copy_bundle() {
+	local bundle=$1
+
+	if [[ -f "$bundle/portal-ext.properties" ]]; then
+		# An existing bundle keeps its configuration, database files and logs;
+		# osgi/state and Tomcat's work/ and temp/ go, so nothing compiled
+		# against the old jars survives.
+		rsync -a --delete --delete-excluded \
+			--filter='P /portal-ext.properties' \
+			--filter='P /portal-setup-wizard.properties' \
+			--filter='P /data/' \
+			--filter='P /logs/' \
+			--exclude=/portal-ext.properties \
+			--exclude=/portal-setup-wizard.properties \
+			--exclude=/data/ \
+			--exclude=/logs/ \
+			--exclude=/osgi/state/ \
+			--exclude='/tomcat-*/work/' \
+			--exclude='/tomcat-*/temp/' \
+			--exclude="/$STAMP" \
+			"$GOLDEN/" "$bundle/"
+	else
+		mkdir -p "$bundle"
+
+		rsync -a --delete \
+			--exclude=/logs/ \
+			--exclude=/osgi/state/ \
+			--exclude='/tomcat-*/work/' \
+			--exclude='/tomcat-*/temp/' \
+			--exclude="/$STAMP" \
+			"$GOLDEN/" "$bundle/"
+	fi
+}
+
+# Sync one worktree. Sets RESULT to one line for the summary, and ACTION to
+# what the user must do by hand, empty when nothing; returns non-zero
+# when the worktree was skipped or failed.
+sync_worktree() {
+	local wt=$1 golden=$2 name bundle branch fork ahead pids mod core
+	local failed=() deployed=0 again
+
+	name=$(basename "$(dirname "$wt")")
+	again="then run 'agents-sync $name'"
+	bundle=$(bundle_dir "$wt")
+	branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD || true)
+
+	if [[ -z "$branch" ]]; then
+		RESULT="skipped: detached HEAD"
+		ACTION="check out a branch, $again"
+		return 1
+	fi
+
+	fork=$(git -C "$wt" merge-base HEAD "$REMOTE/master" || true)
+
+	if [[ "$fork" == "$golden" && "$(cat "$bundle/$STAMP" 2>/dev/null)" == "$golden" ]]; then
+		RESULT="up to date"
+		return 0
+	fi
+
+	if [[ -z "$fork" ]] || ! git -C "$wt" merge-base --is-ancestor "$fork" "$golden"; then
+		RESULT="skipped: based on a newer master than the golden bundle"
+		ACTION="run 'agents-sync' to rebuild the golden bundle, or rebase by hand onto ${golden:0:13}"
+		return 1
+	fi
+
+	ahead=$(git -C "$wt" rev-list --count "$fork..HEAD")
+
+	if (( ahead > REFRESH_MAX_COMMITS )); then
+		RESULT="skipped: $ahead commits on top of master — not a master branch?"
+		ACTION="if the branch is off master, rebase it by hand onto ${golden:0:13}, $again"
+		return 1
+	fi
+
+	if [[ -n "$(git -C "$wt" status --porcelain --untracked-files=no)" ]]; then
+		RESULT="skipped: uncommitted changes"
+		ACTION="commit or stash the changes, $again"
+		return 1
+	fi
+
+	if [[ -e "$(git -C "$wt" rev-parse --git-path rebase-merge)" || \
+		-e "$(git -C "$wt" rev-parse --git-path rebase-apply)" ]]; then
+		RESULT="skipped: rebase in progress"
+		ACTION="finish or abort the rebase, $again"
+		return 1
+	fi
+
+	pids=$(running_from "$wt" | tr '\n' ' ')
+
+	if [[ -n "$pids" ]]; then
+		RESULT="skipped: processes running from it (pid ${pids% })"
+		ACTION="stop pid ${pids% }, $again"
+		return 1
+	fi
+
+	log ""
+	log "→ $name ($branch)"
+
+	if [[ "$fork" != "$golden" ]]; then
+		log "→ rebasing $ahead commit(s) onto ${golden:0:13}"
+
+		if ! git -C "$wt" rebase --quiet --onto "$golden" "$fork" < /dev/null >> "$LOG" 2>&1; then
+			git -C "$wt" rebase --abort >> "$LOG" 2>&1 || true
+			RESULT="skipped: rebase conflicts (aborted, branch untouched)"
+			ACTION="in $wt, run 'git rebase --onto ${golden:0:13} ${fork:0:13}' and resolve the conflicts, $again"
+			return 1
+		fi
+	fi
+
+	if ! stop_bundle "$bundle"; then
+		RESULT="failed: the bundle did not stop"
+		ACTION="stop the bundle at $bundle, $again"
+		return 1
+	fi
+
+	log "→ copying the golden bundle to $bundle"
+
+	if ! copy_bundle "$bundle" >> "$LOG" 2>&1; then
+		RESULT="failed: copying the bundle — see $LOG"
+		ACTION="read $LOG, $again"
+		return 1
+	fi
+
+	stop_gradle_daemons "$wt"
+
+	if ! (cd "$wt" && "$WT" bootstrap) < /dev/null >&2; then
+		RESULT="failed: wt bootstrap"
+		ACTION="run 'wt bootstrap' in $wt and read its output, $again"
+		return 1
+	fi
+
+	cp "$GOLDEN/$STAMP" "$bundle/$STAMP"
+
+	while read -r mod; do
+		[[ -n "$mod" ]] || continue
+
+		log "→ deploying $mod"
+
+		if (cd "$wt/$mod" && run_locked "$wt/gradlew" deploy) < /dev/null >> "$LOG" 2>&1; then
+			deployed=$(( deployed + 1 ))
+		else
+			failed+=("$mod")
+		fi
+	done < <(changed_modules "$wt" "$golden")
+
+	core=$(changed_core "$wt" "$golden" | tr '\n' ' ')
+
+	RESULT="synced to ${golden:0:13}"
+
+	if [[ "$fork" != "$golden" ]]; then
+		RESULT="rebased $ahead commit(s), $RESULT"
+	fi
+
+	RESULT+=", deployed $deployed module(s)"
+
+	if [[ -n "$core" ]]; then
+		RESULT+="; core changed: ${core% }"
+		ACTION="run 'ant deploy' in ${core% } of $wt"
+	fi
+
+	if (( ${#failed[@]} )); then
+		RESULT+="; deploy failed: ${#failed[@]} module(s)"
+		ACTION="${ACTION:+$ACTION; }read $LOG, then run 'gradlew deploy' in ${failed[*]} of $wt"
+		return 1
+	fi
+}
+
+# Every worktree under AGENTS_DIR, as agents/<name>/<checkout>.
+agent_worktrees() {
+	git -C "$PORTAL" worktree list --porcelain | \
+		sed -n 's/^worktree //p' | \
+		while read -r path; do
+			if [[ "$path" == "$AGENTS_DIR"/* ]]; then
+				printf '%s\n' "$path"
+			fi
+		done
+}
+
+resolve() {
+	local token=$1 path
+
+	if [[ -d "$token" ]]; then
+		path=$(readlink -m "$token")
+	elif [[ -d "$AGENTS_DIR/$token/portal" ]]; then
+		path="$AGENTS_DIR/$token/portal"
+	else
+		path=$(git -C "$PORTAL" worktree list --porcelain | awk -v br="refs/heads/$token" '
+			/^worktree / { path = substr($0, 10) }
+			$0 == "branch " br { print path; exit }
+		')
+	fi
+
+	[[ -n "$path" && "$path" == "$AGENTS_DIR"/* ]] || \
+		die "'$token' is not a worktree under $AGENTS_DIR"
+
+	printf '%s\n' "$path"
+}
+
+usage() {
+	awk 'NR > 2 && !/^#/ { exit } NR > 2 { sub(/^# ?/, ""); print }' "$0"
+}
+
+main() {
+	local mode=all target= golden wt status=0
+	local name state width=8 i
+	local -a worktrees=() names=() states=() results=() details=() actions=()
+
+	case "${1:-}" in
+		-h|--help)  usage; exit 0 ;;
+		--no-build) mode=no-build ;;
+		--stamp)
+			[[ $# -ge 2 ]] || die "--stamp needs the commit the golden bundle was built from"
+			stamp_golden "$2"
+			return 0
+			;;
+		"")         ;;
+		-*)         usage >&2; exit 1 ;;
+		*)          mode=one; target=$(resolve "$1") ;;
+	esac
+
+	rm -f "$STATUS_FILE"
+
+	: > "$LOG"
+
+	if [[ "$(readlink "$PORTAL/.gradle/$BUILD_CACHE")" != "$SHARED_BUILD_CACHE" ]]; then
+		if [[ -n "$(running_from "$PORTAL")" ]]; then
+			log "→ golden build cache not linked: processes running from $PORTAL"
+		else
+			stop_gradle_daemons "$PORTAL"
+			link_build_cache "$PORTAL"
+			log "→ golden build cache linked to $SHARED_BUILD_CACHE"
+		fi
+	fi
+
+	if [[ "$mode" == all ]]; then
+		build_golden
+	else
+		check_golden
+	fi
+
+	golden=$(golden_stamp)
+
+	git -C "$PORTAL" cat-file -e "$golden^{commit}" 2>/dev/null || \
+		die "the golden stamp '$golden' is not a commit"
+
+	if [[ "$mode" == one ]]; then
+		worktrees=("$target")
+	else
+		mapfile -t worktrees < <(agent_worktrees)
+	fi
+
+	if (( ! ${#worktrees[@]} )); then
+		log "→ no worktrees under $AGENTS_DIR"
+		return 0
+	fi
+
+	for wt in "${worktrees[@]}"; do
+		name=$(basename "$(dirname "$wt")")
+		state=OK
+
+		CACHES=
+
+		link_golden_caches "$wt" || state=ACTION
+
+		RESULT=
+		ACTION=
+
+		sync_worktree "$wt" "$golden" || state=ACTION
+
+		PORTS=
+
+		apply_ports "$wt" || state=ACTION
+
+		DATABASE=
+
+		isolate_bundle "$wt" || state=ACTION
+
+		if [[ -n "$ACTION" ]]; then
+			state=ACTION
+		elif [[ "$state" == ACTION ]]; then
+			ACTION="fix the ports, the database or the caches (see the details), then run 'agents-sync $name'"
+		fi
+
+		[[ "$state" == OK ]] || status=1
+
+		if (( ${#name} > width )); then
+			width=${#name}
+		fi
+
+		names+=("$name")
+		states+=("$state")
+		results+=("$RESULT")
+		details+=("${PORTS:-ports failed}; ${DATABASE:-database failed}; ${CACHES:-caches failed}")
+		actions+=("$ACTION")
+	done
+
+	{
+		echo
+		echo "golden bundle: ${golden:0:13}"
+		echo
+
+		printf '%-*s  %-6s  %s\n' "$width" WORKTREE STATUS SYNC
+
+		for i in "${!names[@]}"; do
+			printf '%-*s  %-6s  %s\n' "$width" "${names[i]}" "${states[i]}" "${results[i]}"
+			printf '%-*s  %-6s  %s\n' "$width" "" "" "${details[i]}"
+		done
+
+		if (( status )); then
+			echo
+			echo "ACTION NEEDED:"
+
+			for i in "${!names[@]}"; do
+				if [[ "${states[i]}" == ACTION ]]; then
+					echo "  ${names[i]}: ${actions[i]}"
+				fi
+			done
+		else
+			echo
+			echo "All worktrees are OK."
+		fi
+	} | tee "$STATUS_FILE" >&2
+
+	return "$status"
+}
+
+main "$@"

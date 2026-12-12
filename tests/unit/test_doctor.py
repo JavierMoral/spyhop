@@ -119,23 +119,23 @@ def test_missing_checkpoint_file_is_an_error(tmp_path: Path) -> None:
 def test_linked_claude_files_are_ok(tmp_path: Path) -> None:
     root = bundled(tmp_path)
 
-    link_claude_files(root, tmp_path / "claude")
+    link_claude_files(root, tmp_path / "claude", tmp_path / "bin")
 
-    check = _check_claude_links(root, tmp_path / "claude")
+    check = _check_claude_links(root, tmp_path / "claude", tmp_path / "bin")
 
     assert check.level is Level.OK
-    assert check.detail == "3 subagents, skills, and script directories are linked"
+    assert check.detail == "4 subagents, skills, script directories, and commands are linked"
 
 
 def test_a_claude_file_that_is_not_linked_is_an_error(tmp_path: Path) -> None:
     root = bundled(tmp_path)
     target = tmp_path / "claude" / "agents" / "checkpoint-security.md"
 
-    link_claude_files(root, tmp_path / "claude")
+    link_claude_files(root, tmp_path / "claude", tmp_path / "bin")
     target.unlink()
     target.write_text("mine")
 
-    check = _check_claude_links(root, tmp_path / "claude")
+    check = _check_claude_links(root, tmp_path / "claude", tmp_path / "bin")
 
     assert check.level is Level.ERROR
     assert check.detail == (f"not linked to Spyhop: {target}; run `spyhop claude install`")
