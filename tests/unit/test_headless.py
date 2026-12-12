@@ -245,20 +245,109 @@ async def test_a_done_turn_with_commits_and_without_tests_is_unfinished(tmp_path
     assert "gives no test commands" in prompt_file(again).read_text()
 
 
-async def test_a_done_turn_with_a_test_that_it_did_not_run_is_unfinished(tmp_path: Path) -> None:
-    harness, _, worktree = await implementing(tmp_path, "implement")
+async def test_a_done_turn_with_a_test_that_it_did_not_run_gets_a_tests_turn(
+    tmp_path: Path,
+) -> None:
+    harness, run, worktree = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree, tests=(TEST, "./gradlew testIntegration <the changed tests>"))
+    ran(
+        first,
+        f"cd modules && {TEST} --offline",
+        "cd modules && ./gradlew testIntegration --tests '*FooTest' 2>&1 | tail",
+    )
+    await harness.supervisor.supervise()
+
+    [first, tests] = turns(harness)
+    prompt = prompt_file(tests).read_text()
+
+    assert first.outcome == "unrun_tests"
+    assert first.detail == (
+        "the result gives test commands that the turn did not run: "
+        "./gradlew testIntegration <the changed tests>"
+    )
+    assert (tests.turn, tests.session_id) == ("tests", first.session_id)
+    assert "--resume" in unit_of(harness, tests)
+    assert str(first.output_file.with_suffix(".stream.jsonl")) in prompt
+    assert harness.run(run.id).restarts == 0
+
+    # The tests turn copies the commands of the turn that it corrects.
+
+    end_turn(
+        tests,
+        {
+            "is_error": False,
+            "structured_output": {
+                "status": "done",
+                "summary": "Done",
+                "tests": [
+                    {"command": f"cd modules && {TEST} --offline", "result": "0"},
+                    {"command": "./gradlew testIntegration --tests '*FooTest'", "result": "0"},
+                ],
+            },
+        },
+    )
+    await harness.supervisor.supervise()
+
+    assert harness.checkpoint_runs.get(tests.id).outcome == "done"  # type: ignore[union-attr]
+    assert harness.run(run.id).status is RunStatus.COMPLETED
+
+
+async def test_a_tests_turn_with_a_test_that_did_not_run_is_unfinished(tmp_path: Path) -> None:
+    harness, run, worktree = await implementing(tmp_path, "implement")
     [first] = turns(harness)
 
     commit(worktree)
     done(first, worktree, tests=(TEST, "./gradlew testIntegration"))
     await harness.supervisor.supervise()
 
-    [first, again] = turns(harness)
+    [_, tests] = turns(harness)
 
-    assert first.outcome == "unfinished"
-    assert first.detail == (
-        "the result gives test commands that the turn did not run: ./gradlew testIntegration"
+    end_turn(
+        tests,
+        {
+            "is_error": False,
+            "structured_output": {
+                "status": "done",
+                "summary": "Done",
+                "tests": [{"command": "./gradlew testIntegration", "result": "0"}],
+            },
+        },
     )
+    await harness.supervisor.supervise()
+
+    [_, tests, again] = turns(harness)
+
+    assert harness.checkpoint_runs.get(tests.id).outcome == "unfinished"  # type: ignore[union-attr]
+    assert again.turn == "continue"
+    assert harness.run(run.id).restarts == 1
+
+
+async def test_a_tests_turn_without_tests_after_commits_is_unfinished(tmp_path: Path) -> None:
+    harness, run, worktree = await implementing(tmp_path, "implement")
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree, tests=(TEST, "./gradlew testIntegration"))
+    await harness.supervisor.supervise()
+
+    [_, tests] = turns(harness)
+
+    end_turn(
+        tests,
+        {
+            "is_error": False,
+            "structured_output": {"status": "done", "summary": "Done", "tests": []},
+        },
+    )
+    await harness.supervisor.supervise()
+
+    [_, tests, again] = turns(harness)
+
+    assert harness.checkpoint_runs.get(tests.id).outcome == "unfinished"  # type: ignore[union-attr]
+    assert "gives no test commands" in prompt_file(again).read_text()
 
 
 async def test_a_review_without_the_session_starts_a_new_one(tmp_path: Path) -> None:
@@ -787,6 +876,29 @@ def commands(harness: Harness) -> RunCommands:
 def planned(row: StepRun, worktree: Worktree) -> None:
     written(worktree.path / "CLAUDE-PLAN.md", f"plan of {row.turn}", ahead=1)
     end_turn(row, {"is_error": False, "structured_output": {"status": "done", "summary": "Plan"}})
+
+
+async def test_a_plan_with_tests_in_its_result_waits_for_its_review(tmp_path: Path) -> None:
+    harness, run, worktree = await implementing(tmp_path, "plan", "plan_review", "implement")
+    [plan] = turns(harness)
+
+    written(worktree.path / "CLAUDE-PLAN.md", "plan", ahead=1)
+    end_turn(
+        plan,
+        {
+            "is_error": False,
+            "structured_output": {
+                "status": "done",
+                "summary": "Plan",
+                "tests": [{"command": TEST, "result": "planned"}],
+            },
+        },
+    )
+    await harness.supervisor.supervise()
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.PLAN_REVIEW
+    assert len(turns(harness)) == 1
 
 
 async def test_a_headless_plan_waits_for_its_review_and_a_new_session_implements_it(

@@ -91,8 +91,8 @@ def tool_uses(stream: Path) -> list[dict[str, Any]]:
     return calls
 
 
-def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
-    """The commands of ``tests`` that no Bash call in ``stream`` contains.
+def unrun_tests(tests: tuple[str, ...], *streams: Path) -> list[str]:
+    """The commands of ``tests`` that no Bash call in ``streams`` contains.
 
     A leading ``cd <dir> &&`` does not count: the agent can run the same
     command in a loop over directories or from another working directory.
@@ -100,6 +100,7 @@ def unrun_tests(tests: tuple[str, ...], stream: Path) -> list[str]:
 
     commands = [
         _words(str((call.get("input") or {}).get("command") or ""))
+        for stream in streams
         for call in tool_uses(stream)
         if call.get("name") == "Bash"
     ]

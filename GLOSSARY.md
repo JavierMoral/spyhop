@@ -83,7 +83,7 @@ The agent that writes **CLAUDE-PLAN.md** before a person reviews it, on `agents.
 The agent that implements the plan, makes local commits and writes **CLAUDE-RESULT.md**, on `agents.model`.
 
 **Turn**:
-One `claude -p` invocation of an agent, in its Claude session. The kind of the turn says why it runs: `plan`, `replan`, `implement`, `full`, `change`, `code_review`, `fix`, `answer`, `message` or `continue`. A turn ends with an outcome: `done`, `question`, `lost`, `unfinished` or `resume_failed`.
+One `claude -p` invocation of an agent, in its Claude session. The kind of the turn says why it runs: `plan`, `replan`, `implement`, `full`, `change`, `code_review`, `fix`, `answer`, `message`, `tests` or `continue`. A turn ends with an outcome: `done`, `question`, `lost`, `unfinished`, `unrun_tests` or `resume_failed`. After `unrun_tests`, a `tests` turn in the same session corrects the test commands of the result, and the run does not count a restart.
 _Avoid_: "iteration", "call"
 
 **Step**:

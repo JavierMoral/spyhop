@@ -151,10 +151,27 @@ class ContextBuilder:
         failed: Sequence[str] = (),
         planning: bool = False,
         minutes: float | None = None,
+        stream: Path | None = None,
     ) -> str:
-        """The prompt of a turn of a headless agent (see turn.md). ``planning``:
-        a turn of the plan agent, also a message or a continue turn.
-        ``minutes``: the time that the turn has for its result."""
+        """The prompt of a turn of a headless agent (see turn.md).
+
+        ``turn``: ``plan`` (the plan, before the review of a person),
+        ``replan`` (the changes to the plan that the person asks, in
+        ``changes``), ``implement`` (after the plan is approved), ``full``
+        (without a plan review), ``change`` (a change of the person after a
+        completed run), ``code_review`` (a command phase, with ``command``),
+        ``fix`` (the findings of the checkpoints in ``failed``), ``answer``
+        (the answer of the person to the question of the agent, in
+        ``changes``), ``message`` (a message of the person, in ``changes``),
+        ``tests`` (the test commands of the result that Spyhop did not find
+        in the Bash calls of the turn, in ``changes``, with the stream of
+        that turn in ``stream``) or ``continue`` (after a turn that stopped
+        without a valid end, with the problem in ``changes``).
+
+        ``new_session``: the turn starts a new session after the session of
+        the agent is gone. ``planning``: a turn of the plan agent, which
+        changes no code, also a message or a continue turn. ``minutes``: the
+        time that the turn has for its result."""
 
         text = self._render(
             "turn.md",
@@ -167,6 +184,7 @@ class ContextBuilder:
             failed=list(failed),
             planning=planning or turn in ("plan", "replan"),
             minutes=f"{minutes:g}" if minutes is not None else None,
+            stream=str(stream) if stream is not None else "",
             spyhop=str(self._spyhop),
             orca=str(self._orca_executable),
         )

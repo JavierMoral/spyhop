@@ -22,6 +22,7 @@ from spyhop.application.review_ledger import ledger_file, open_findings
 from spyhop.application.run_alerts import RunAlerts
 from spyhop.application.step_runner import log_file
 from spyhop.application.turn_progress import read_progress, repeated_call
+from spyhop.application.work_results import stream_file
 from spyhop.application.work_runner import IMPLEMENTATION, TurnState, WorkRunner
 from spyhop.config.settings import AgentSettings
 from spyhop.domain.clock import Clock, utc_now
@@ -277,6 +278,28 @@ class PhaseRunner:
             await self.enter(run, worktree, workflow, run.phase + 1)
         elif state.state == "question":
             await self._alerts.wait(run, WaitingReason.AGENT_QUESTION, state.detail or "")
+        elif state.state == "unrun_tests":
+            # The same session corrects the test commands of its result: this
+            # does not count as a restart.
+
+            assert state.row is not None
+
+            await self.start_turn(
+                run,
+                worktree,
+                name,
+                "tests",
+                self._context.turn_prompt(
+                    run.issue_key,
+                    "tests",
+                    worktree.path,
+                    changes=state.detail or "",
+                    stream=stream_file(state.row.output_file),
+                    planning=name == "plan",
+                    minutes=self._work.limit_minutes(name),
+                ),
+                state.row.session_id,
+            )
         elif state.state == "none":
             await self._alerts.wait(
                 run, WaitingReason.UNKNOWN_STATE, f"no turn of {name} in this phase"

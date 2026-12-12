@@ -1,16 +1,4 @@
-{#- The prompt of a turn of a headless agent (`claude -p`). Rendered as a
-    single line. turn: "plan" (the plan, before the review of a person),
-    "replan" (the changes to the plan that the person asks, in changes),
-    "implement" (after the plan is approved), "full"
-    (without a plan review), "change" (a change of the person after a
-    completed run), "code_review" (a command phase, with command),
-    "fix" (the findings of the failed checkpoints in failed), "answer" (the
-    answer of the person to the question of the agent, in changes),
-    "message" (a message of the person, in changes) or "continue" (after a
-    turn that stopped without a valid end, with the problem in changes).
-    new_session: the turn starts a new session after the session of the
-    agent is gone. planning: a turn of the plan agent, which changes no
-    code. minutes: the time that the turn has for its result. -#}
+{#- The prompt of a turn of a headless agent, rendered as one line. ContextBuilder.turn_prompt gives the turns and the variables. -#}
 {%- if new_session -%}
 Otro agente trabajó antes en {{ issue_key }} en esta rama y su sesión ya no existe: lee CLAUDE-TASK.md, CLAUDE-PLAN.md si existe, CLAUDE-RESULT.md si existe y los commits de la rama.
 {% endif -%}
@@ -36,6 +24,9 @@ Sigue con la tarea con esa respuesta.
 {%- elif turn == "message" -%}
 La persona te dice: {{ changes }}
 Haz lo que te pide y sigue con la tarea.
+{%- elif turn == "tests" -%}
+Spyhop no encuentra en las llamadas Bash de tu turno anterior estos comandos de tu resultado: {{ changes }}
+Da en tests todos los comandos de test de tu resultado anterior, con el texto exacto de cada llamada Bash de test copiado desde {{ stream }} (JSON por líneas). Si un test no está, ejecútalo ahora. No cambies código.
 {%- else -%}
 Continúa con la tarea de {{ issue_key }}. Tu turno anterior terminó así: {{ changes }}
 Corrige eso y termina el trabajo que quedaba.

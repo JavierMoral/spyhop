@@ -6,8 +6,10 @@ later turn resumes that session, so the agent keeps its context. A turn
 ends with a result: done, a question for a person, or nothing valid (lost).
 After a done turn, Spyhop checks the worktree: a turn that left
 uncommitted changes or did not write CLAUDE-RESULT.md is unfinished. So is
-a turn that made commits without test commands in its result, or whose
-result gives a test command that the turn did not run.
+a turn that made commits without test commands in its result. A turn
+whose result gives a test command that the turn did not run is
+``unrun_tests``: a ``tests`` turn in the same session corrects the commands.
+When the ``tests`` turn also gives such a command, it is unfinished.
 """
 
 import asyncio
@@ -44,11 +46,20 @@ class TurnState:
     ``running``: the turn runs. ``blocked``: the turn has no result in time
     and its process still runs. The others are the outcome of a finished
     turn: ``done``, ``question``, ``lost`` (no valid result),
-    ``unfinished`` (done, but the worktree is not ready), and
-    ``resume_failed`` (the session of the agent is gone)."""
+    ``unfinished`` (done, but the worktree is not ready), ``unrun_tests``
+    (done, but the result gives test commands that the turn did not run),
+    and ``resume_failed`` (the session of the agent is gone)."""
 
     state: Literal[
-        "none", "running", "blocked", "done", "question", "lost", "unfinished", "resume_failed"
+        "none",
+        "running",
+        "blocked",
+        "done",
+        "question",
+        "lost",
+        "unfinished",
+        "unrun_tests",
+        "resume_failed",
     ]
     detail: str | None = None
     row: StepRun | None = None
@@ -177,8 +188,17 @@ class WorkRunner:
             if outcome == "done":
                 problem = await self._unfinished(row, worktree, result)
 
+                # The plan agent runs no tests.
+
+                unrun = self._unrun(row, result) if problem is None and row.name != "plan" else []
+
                 if problem is not None:
                     outcome, detail = "unfinished", problem
+                elif unrun:
+                    outcome = "unfinished" if row.turn == "tests" else "unrun_tests"
+                    detail = "the result gives test commands that the turn did not run: " + (
+                        "; ".join(unrun)
+                    )
 
         self._rows.finish_work(row.id, outcome, detail)
 
@@ -240,6 +260,24 @@ class WorkRunner:
         if row.name == "plan" and row.turn in ("message", "answer"):
             return None
 
+        # A tests turn corrects only the test commands of the result. When
+        # the turn that it corrects made commits, the result needs them.
+
+        if row.turn == "tests":
+            corrected = self._corrected(row)
+
+            if (
+                not result.tests
+                and corrected is not None
+                and await asyncio.to_thread(head, worktree.path) != corrected.head
+            ):
+                return (
+                    "the turn that it corrects made commits and its result gives no test "
+                    "commands in tests"
+                )
+
+            return None
+
         # The plan agent writes the plan; the others write the result.
 
         written = PLAN_FILE if row.name == "plan" else RESULT_FILE
@@ -259,12 +297,26 @@ class WorkRunner:
         if not result.tests and await asyncio.to_thread(head, worktree.path) != row.head:
             return "the turn made commits and its result gives no test commands in tests"
 
-        unrun = unrun_tests(result.tests, stream_file(row.output_file))
-
-        if unrun:
-            return "the result gives test commands that the turn did not run: " + "; ".join(unrun)
-
         return None
 
+    def _unrun(self, row: StepRun, result: WorkResult) -> list[str]:
+        """The test commands of the result that the turn did not run. A tests
+        turn can also give the commands of the turn that it corrects."""
 
-_OUTCOMES = ("done", "question", "lost", "unfinished", "resume_failed")
+        streams = [stream_file(row.output_file)]
+
+        if row.turn == "tests" and (corrected := self._corrected(row)) is not None:
+            streams.append(stream_file(corrected.output_file))
+
+        return unrun_tests(result.tests, *streams)
+
+    def _corrected(self, row: StepRun) -> StepRun | None:
+        """The turn before a tests turn: the turn that it corrects."""
+
+        turns = self._rows.list_work(row.run_id)
+        index = next(i for i, turn in enumerate(turns) if turn.id == row.id)
+
+        return turns[index - 1] if index > 0 else None
+
+
+_OUTCOMES = ("done", "question", "lost", "unfinished", "unrun_tests", "resume_failed")
