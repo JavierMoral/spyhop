@@ -353,6 +353,61 @@ for my $path (@order) {
 			_report('JAVA_JSON_ARRAY_LOOP', $path, $number, "$name is filled in a loop with only $name.put(...) → JSONUtil.toJSONArray(array or collection, element -> ...)");
 		}
 
+		# A private instance field of a test class that only one test method
+		# or _test* helper uses (TST-07): it is a local of that method. A
+		# field that only setUp or an _add* helper uses must live after that
+		# method returns, and a field that a framework fills (@Inject, @Mock
+		# and similar) stays a field. Each member is the run of lines from a
+		# line at one tab of indentation to the next annotation, comment, or
+		# member at that indentation.
+
+		if ($is_test) {
+			my (@fields, @members);
+
+			$number = 0;
+
+			my $header = 0;
+
+			for my $text (split /\n/, $content) {
+				$number++;
+
+				if ($text =~ /^\t(?:@|[A-Za-z<])/) {
+					push @members, {number => $number, text => ''} unless $header;
+
+					$header = $text =~ /^\t@/;
+				}
+				elsif ($text =~ /^\t\/[\/*]|^\t \*|^\}/) {
+					$header = 0;
+
+					next;
+				}
+
+				$members[-1]{text} .= "$text\n" if @members;
+			}
+
+			for my $member (@members) {
+				next unless $member->{text} =~ /\A((?:\t@.*\n(?:\t\t.*\n|\t\).*\n)*)*)\tprivate\s+(?!static\b)(?:final\s+)?[\w.]+(?:<[^;=]*>)?(?:\[\])*\s+(_\w+)\s*[;=]/;
+
+				my ($annotations, $name) = ($1, $2);
+
+				next if $annotations =~ /\@(?:Captor|ClassRule|Inject|InjectMocks|Mock|Parameter|Rule|Spy)\b/;
+
+				my $declaration = $member->{number} + (() = $annotations =~ /\n/g);
+
+				next unless $added_lines{$path}{$declaration} || $added_lines{$path}{$member->{number}};
+
+				my @users = grep { $_ != $member && $_->{text} =~ /\b\Q$name\E\b/ } @members;
+
+				next unless @users == 1;
+
+				my ($user) = $users[0]{text} =~ /^\t(?!@)[^\n(]*?(\w+)\s*\(/m;
+
+				next unless defined $user && $user =~ /^_?test/;
+
+				_report('JAVA_TEST_FIELD_IN_ONE_METHOD', $path, $declaration, "$name: only $user (line $users[0]{number}) uses it" . ($annotations =~ /\@DeleteAfterTestRun\b/ ? '; @DeleteAfterTestRun' : ''));
+			}
+		}
+
 		# A boolean method without an is or has prefix, or a presence test
 		# named exists... or contains... (rule 102). A method that overrides
 		# another one keeps the name of its supertype, and an OSGi configuration

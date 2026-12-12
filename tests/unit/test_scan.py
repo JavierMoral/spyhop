@@ -425,3 +425,74 @@ def test_name_without_subject(tmp_path: Path) -> None:
         ("NAME_WITHOUT_SUBJECT", "src/test/FooBarTest.java:6"),
         ("NAME_WITHOUT_SUBJECT", "src/test/FooTest.java:6"),
     ]
+
+
+def test_test_field_used_in_one_method(tmp_path: Path) -> None:
+    content = (
+        "public class FooTest {\n"
+        "\n"
+        "\t@Test\n"
+        "\tpublic void testFoo() throws Exception {\n"
+        "\t\t_group = GroupTestUtil.addGroup();\n"
+        "\n"
+        "\t\t_testFoo();\n"
+        "\t}\n"
+        "\n"
+        "\tprivate void _testFoo() throws Exception {\n"
+        "\t\t_objectDefinition = _addObjectDefinition(_group);\n"
+        "\t\t_user = UserTestUtil.addUser();\n"
+        "\n"
+        "\t\t_fooLocalService.foo(_objectDefinition, _user);\n"
+        "\t}\n"
+        "\n"
+        "\t@Before\n"
+        "\tpublic void setUp() throws Exception {\n"
+        "\t\t_layout = LayoutTestUtil.addTypeContentLayout(_group);\n"
+        "\t}\n"
+        "\n"
+        "\t@Inject(\n"
+        '\t\tfilter = "component.name=Foo"\n'
+        "\t)\n"
+        "\tprivate FooLocalService _fooLocalService;\n"
+        "\n"
+        "\t@DeleteAfterTestRun\n"
+        "\tprivate Group _group;\n"
+        "\n"
+        "\t@DeleteAfterTestRun\n"
+        "\tprivate ObjectDefinition _objectDefinition;\n"
+        "\n"
+        "\t@DeleteAfterTestRun\n"
+        "\tprivate Layout _layout;\n"
+        "\n"
+        "\tprivate User _user;\n"
+        "\n"
+        "}\n"
+    )
+
+    # _group is used in two methods, _layout must outlive setUp, and
+    # _fooLocalService is injected.
+
+    assert [
+        candidate
+        for candidate in scan(tmp_path, {"src/testIntegration/FooTest.java": content})
+        if candidate[0] == "JAVA_TEST_FIELD_IN_ONE_METHOD"
+    ] == [
+        ("JAVA_TEST_FIELD_IN_ONE_METHOD", "src/testIntegration/FooTest.java:31"),
+        ("JAVA_TEST_FIELD_IN_ONE_METHOD", "src/testIntegration/FooTest.java:36"),
+    ]
+
+
+def test_test_field_used_in_one_method_outside_tests(tmp_path: Path) -> None:
+    content = (
+        "public class Foo {\n"
+        "\n"
+        "\tpublic void foo() {\n"
+        "\t\t_bar.bar();\n"
+        "\t}\n"
+        "\n"
+        "\tprivate Bar _bar;\n"
+        "\n"
+        "}\n"
+    )
+
+    assert scan(tmp_path, {"src/main/Foo.java": content}) == []

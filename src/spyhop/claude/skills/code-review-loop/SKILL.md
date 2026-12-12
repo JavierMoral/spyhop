@@ -131,7 +131,9 @@ Every survivor is read in the file before it earns a verdict. Three rules, each 
 
 - **A rule number is only cited from its file.** The binding catalog is `${root}/pr-reviewer/rules/NNN-*.md` plus `STYLE.md`. Never carry a rule number a file does not back.
 
-- **A wrong rule number does not decline a finding.** When the cited rule does not cover the claim, search `pr-reviewer/rules` for a rule that does, and judge the claim against that rule. Decline only when no rule file covers the claim and the code has no defect.
+- **A stricter reading of `custom-pr-reviewer` is a rule.** The IDs of the agent, such as `ORD-01`, `FLO-01`, or `TST-07`, record what the reviewer rejected in real pull requests. The agent file `~/.claude/agents/custom-pr-reviewer.md` backs them, as a rule file backs a rule number. Judge the finding against the text of the ID. Decline it only for a dismiss reason that the ID names.
+
+- **A wrong rule number does not decline a finding.** When the cited rule does not cover the claim, search `pr-reviewer/rules` and the stricter readings of `custom-pr-reviewer` for a rule that does, and judge the claim against that rule. Decline only when no rule file and no stricter reading covers the claim, and the code has no defect.
 
 - **The subject of a test is a class, never a data file.** Rule 604 names an integration test `<Subject>Test` in the package `<subject package>.test`. A resource file, such as `resource-actions/default.xml`, a `.properties` file, or a JSON file, is data that a class reads. A test of that data has the reading class as its subject, for example `ResourceActionsImpl` for `resource-actions/*.xml`. Put the test in the test module that already tests that class, for example `portal-security-permission-test`. When no class `<Name>` exists for a test class `<Name>Test`, the finding is real. Never decline it with "the subject is a file" or "the subject has no package".
 
@@ -160,7 +162,7 @@ This bar is the whole point of the loop: it decides when a finding is worth a ro
 
 - It names the concrete edit. "This could be clearer" with no replacement offered is an opinion, not an action.
 
-- It cites a rule under `pr-reviewer/rules`, a proven defect, or a missing test for a branch this change introduces.
+- It cites a rule under `pr-reviewer/rules`, a stricter reading of `custom-pr-reviewer`, a proven defect, or a missing test for a branch this change introduces.
 
 **Defer** when the finding is real but outside this ticket. Name the follow-up ticket, or say plainly that none exists yet.
 

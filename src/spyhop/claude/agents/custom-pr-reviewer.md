@@ -70,6 +70,7 @@ Each output line is `CHECK<TAB>file:line<TAB>excerpt`, only for lines that the d
 | `JAVA_PARAMETERS_UNSORTED` | 202 | a private method that the diff adds, with parameters not sorted by name, case insensitive (`_addAddresses(Long accountId, Account account, …)`). A vararg stays last. | **WARN.** Rule 202 sorts the parameters of a method. → sort them, and change each caller. Dismiss only when the sibling methods of the class use another order before the branch (Rule 001, CON-03), or when the method implements a functional interface: name the sibling under Clean. |
 | `SHELL_FUNCTIONS_UNSORTED` | 202, 907 | a shell function that the diff adds, out of its alphabetical slot next to a neighbor of the same group (public functions, then `_private` functions) | **WARN.** → move the function to its sorted slot. Dismiss only a function that a comment or the file layout puts in a fixed place, and name it under Clean. |
 | `JAVA_ASSERTION_MESSAGE` | 505 | a string literal as the first argument of `assertTrue`, `assertFalse`, `assertNull`, or `assertNotNull` | **WARN.** Rule 505: a narrative message on an assertion is noise. → delete the message. When the value helps to debug a failure, use the value only, as `assertEquals(list.toString(), …)` does. |
+| `JAVA_TEST_FIELD_IN_ONE_METHOD` | TST-07 | a private instance field of a test class, often with `@DeleteAfterTestRun`, that only one `test*` method or `_test*` helper uses. Fields that only `setUp` or an `_add*` helper uses are skipped, because the fixture must live after that method returns. Fields that a framework fills (`@Inject`, `@Mock`, `@Rule`, and similar) are skipped. | **BLOCK** when the only user is a `_test*` helper, as in the example of TST-07. **WARN** when the only user is a `@Test` method. → a local in that method, and an explicit delete at the end of the method, dependents first. Dismiss only a field that keeps state between calls, or a fixture that the method gives to code that runs after it returns: name the reason under Clean. |
 | `JAVA_JSON_ARRAY_LOOP` | 305, IDI-06 | a `JSONArray` from `createJSONArray()`, then a `for` loop whose only statements are `put` calls on it | **BLOCK.** Rule 305 and IDI-06. → `JSONUtil.toJSONArray(array or collection, element -> ...)`. Dismiss only when the loop body changed after the scan. |
 
 **Prove an oddity with a count, not a feeling.** For each construct that you suspect, flagged by the scan or not, measure its precedent in production code before you call it a convention or an oddity:
@@ -208,6 +209,21 @@ These are stricter readings of some numbered rules, and checks that the catalog 
 - **[TST-04] Use the house test pattern, not a custom harness.** The house pattern also lets you replace parts with mocks.
 - **[TST-05]** Change a repeated *asserted* literal to a named constant.
 - **[TST-06]** An `assertNotNull` immediately before a use of the same value is dead code.
+- **[TST-07] A fixture that only one method uses is a local of that method.** A private field with `@DeleteAfterTestRun` tells the reader that several methods share the fixture. When only one method uses it, declare a local in that method and delete the fixture explicitly at the end of the same method. The worst form is a field that a private `_test*` helper assigns and reads: the field hides where the fixture starts and ends. The reviewer rejected this form with "should NOT be a class level var like this... just manually delete it in the same test method since it's only used in here". The mechanical pass flags the candidates as `JAVA_TEST_FIELD_IN_ONE_METHOD`. Report each field, not only the first one. This applies only when the full life of the fixture is in the method: a fixture that `setUp` or an `_add*` helper creates for later code stays a field. Do not dismiss it because `@DeleteAfterTestRun` also deletes the fixture when an assertion fails: the reviewer accepts that cost. Cite `TST-07`, not Rule 203.
+
+  ```diff
+   private void _testServeResource() throws Exception {
+  -	_textObjectDefinition =
+  +	ObjectDefinition textObjectDefinition =
+   		ObjectDefinitionTestUtil.publishObjectDefinition();
+   	...
+  +	_objectDefinitionLocalService.deleteObjectDefinition(
+  +		textObjectDefinition);
+   }
+  -
+  -@DeleteAfterTestRun
+  -private ObjectDefinition _textObjectDefinition;
+  ```
 
 **Prose (extends 7xx)**
 - **[PRO-01]** A message in production code and its asserted copy in a test must have the same punctuation.
