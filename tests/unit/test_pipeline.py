@@ -233,6 +233,74 @@ async def test_a_failed_check_waits_and_runs_again_when_the_ticket_changes(
     assert harness.checkpoint_runs.last_round(run.id, 0) == 2
 
 
+async def test_a_changed_input_does_not_start_a_round_after_the_last_round_of_a_fix_phase(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(
+        tmp_path, "implement", {"checks": ["ticket-info"], "on_fail": "fix", "rounds": 1}
+    )
+    run, _, _ = await implemented(harness)
+
+    answer(harness, run, "ticket-info", "FAIL", HIGH)
+    harness.tickets.updated["LPD-1"] = "2026-11-02T09:00:00.000+0000"
+    await harness.supervisor.supervise()
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert harness.checkpoint_runs.last_round(run.id, 1) == 1
+
+    harness.runs.request_checks(run.id)
+    await harness.supervisor.supervise()
+
+    assert harness.checkpoint_runs.last_round(run.id, 1) == 2
+
+
+async def test_a_changed_input_starts_a_round_after_the_last_round_of_a_human_phase(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info"], "rounds": 1}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+    answer(harness, run, "ticket-info", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+    harness.tickets.updated["LPD-1"] = "2026-11-02T09:00:00.000+0000"
+    await harness.supervisor.supervise()
+
+    assert harness.checkpoint_runs.last_round(run.id, 0) == 2
+
+
+async def test_a_skipped_checkpoint_does_not_run_again_and_its_fail_does_not_count(
+    tmp_path: Path,
+) -> None:
+    harness = harness_with(tmp_path, {"checks": ["ticket-info", "security"]}, "implement")
+    run, _ = await started(harness)
+
+    await harness.supervisor.supervise()
+    answer(harness, run, "ticket-info", "FAIL", HIGH)
+    answer(harness, run, "security", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+    harness.runs.skip_checkpoint(run.id, "ticket-info")
+    harness.runs.request_checks(run.id)
+    await harness.supervisor.supervise()
+
+    assert [row.name for row in running(harness, run)] == ["security"]
+    assert [row.name for row in harness.checkpoint_runs.list_round(run.id, 0, 2)] == ["security"]
+
+    answer(harness, run, "security", "FAIL", HIGH)
+    await harness.supervisor.supervise()
+
+    waiting = harness.run(run.id)
+
+    assert waiting.error_message is not None
+    assert "failed: security;" in waiting.error_message
+
+    harness.runs.skip_checkpoint(run.id, "security")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).phase == 1
+
+
 async def test_rerun_on_request_without_a_change_of_inputs(tmp_path: Path) -> None:
     harness = harness_with(tmp_path, {"checks": ["ticket-info"]}, "implement")
     run, _ = await started(harness)

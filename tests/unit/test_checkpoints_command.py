@@ -377,6 +377,29 @@ def test_rerun_asks_for_a_new_round_of_the_current_checks_phase(
     assert runs.list(issue_key="LPD-1")[0].checks_failed_only
 
 
+def test_skip_records_a_checkpoint_of_a_checks_phase_of_the_run(
+    config_file: Path, run_worktree: Path
+) -> None:
+    runs = RunRepository(connect(database_file(dry_run=False)))
+    [automation_run] = runs.list(issue_key="LPD-1")
+
+    result = CliRunner().invoke(
+        app, ["checkpoints", "skip", "LPD-1", "unknown", "--config", str(config_file)]
+    )
+
+    assert result.exit_code == 1
+    assert "runs no checkpoint unknown in this phase or later" in result.output
+    assert runs.skipped_checkpoints(automation_run.id) == frozenset()
+
+    result = CliRunner().invoke(
+        app, ["checkpoints", "skip", "lpd-1", "security", "--config", str(config_file)]
+    )
+
+    assert result.exit_code == 0
+    assert "security is skipped for the rest of the run" in result.output
+    assert runs.skipped_checkpoints(automation_run.id) == {"security"}
+
+
 def test_an_unknown_workflow_is_an_error(config_file: Path) -> None:
     exit_code, output = plan(config_file, "--workflow", "feature")
 
@@ -422,6 +445,22 @@ def test_check_rejects_a_verdict_of_an_older_head(config_file: Path, run_worktre
             "detail": f"PASS on head={old[:12]}, now head={head[:12]}",
         }
     ]
+
+
+def test_check_does_not_count_a_skipped_checkpoint(config_file: Path, run_worktree: Path) -> None:
+    head = git(run_worktree, "rev-parse", "HEAD")
+    runs = RunRepository(connect(database_file(dry_run=False)))
+    [automation_run] = runs.list(issue_key="LPD-1")
+
+    verdicts(
+        run_worktree, ("regressions", "PASS", f"head={head}"), ("security", "FAIL", f"head={head}")
+    )
+    runs.skip_checkpoint(automation_run.id, "security")
+
+    exit_code, outcome = check(config_file)
+
+    assert exit_code == 0
+    assert outcome["problems"] == []
 
 
 def test_check_without_the_file_reports_missing_verdicts(

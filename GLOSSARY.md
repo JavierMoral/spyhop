@@ -132,6 +132,9 @@ A verdict whose inputs changed since the checkpoint ran.
 **Accepted checkpoint**:
 A checkpoint whose last verdict in a checks phase is `FAIL` while the run goes past that phase, because a person accepted the failure with `spyhop accept`. `spyhop stats` counts them: a checkpoint that a person often accepts makes noise.
 
+**Skipped checkpoint**:
+A checkpoint that a person skipped for the rest of a run with `spyhop checkpoints skip`. It does not start in the next rounds of the run, and its `FAIL` does not count. Not the same as the checkpoints of a later stage that do not run after a `FAIL`.
+
 **Escape**:
 A review of another person or a CI failure on a pull request of a completed run, after the run finished: a problem that the pipeline did not find. `spyhop stats` counts the completed runs with an escape, by the time of the event.
 

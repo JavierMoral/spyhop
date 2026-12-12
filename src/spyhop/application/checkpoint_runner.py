@@ -16,9 +16,11 @@ cycle:
   have no uncommitted change.
 - A failed round starts again when someone asks for it (a person, or the
   supervisor after a fix), or when the inputs of a failed checkpoint change
-  while no agent works in the worktree. A person can ask for only the failed
-  and stale checkpoints: the new round keeps each PASS whose inputs did not
-  change, as a row that does not run.
+  while no agent works in the worktree and, with fix, the phase has rounds left. A
+  person can ask for only the failed and stale checkpoints: the new round
+  keeps each PASS whose inputs did not change, as a row that does not run.
+- A person can skip a checkpoint for the rest of the run: it does not start
+  in the next rounds, and its FAIL does not count.
 - The supervisor session of the worktree, when there is one, gets the start
   of each round, the start of each checkpoint with its log, and each verdict.
 - A failed round whose failed checkpoints give the same high and medium
@@ -139,9 +141,11 @@ class CheckRunner:
         worktree: Worktree,
         workflow: ResolvedWorkflow,
         agent_busy: bool = False,
+        skips: frozenset[str] = frozenset(),
     ) -> PhaseOutcome:
         """Moves the checks phase of the run one step. While ``agent_busy`` is
-        true, a failed round does not start again."""
+        true, a failed round does not start again. The checkpoints in
+        ``skips`` do not start, and their FAIL does not count."""
 
         phase = workflow.phases[run.phase]
 
@@ -150,7 +154,7 @@ class CheckRunner:
         number = self._checkpoint_runs.last_round(run.id, run.phase)
 
         if number == 0:
-            return await self._start_round(run, worktree, workflow, phase, 1)
+            return await self._start_round(run, worktree, workflow, phase, 1, skips=skips)
 
         rows = self._checkpoint_runs.list_round(run.id, run.phase, number)
 
@@ -171,8 +175,8 @@ class CheckRunner:
             return PhaseOutcome("running", f"checkpoints running: {', '.join(names)}", number)
 
         stages = self._planner.plan(phase.checkpoints)
-        failed = tuple(row.name for row in rows if row.verdict == "FAIL")
-        skipped = self._skipped(phase, failed)
+        failed = tuple(row.name for row in rows if row.verdict == "FAIL" and row.name not in skips)
+        skipped = self._skipped(phase, failed) | skips
         started = {row.name for row in rows}
         pending = [
             stage
@@ -190,31 +194,34 @@ class CheckRunner:
         if not failed and not weakened:
             return PhaseOutcome("passed", "all checkpoints passed", number)
 
-        if not agent_busy and await self._restart(run, worktree, workflow, rows):
+        if not agent_busy and await self._restart(
+            run, worktree, workflow, phase, number, rows, failed
+        ):
             kept = (
                 await self._kept(run, worktree, workflow, phase)
                 if run.checks_failed_only and _requested(run, rows)
                 else []
             )
 
-            return await self._start_round(run, worktree, workflow, phase, number + 1, kept)
+            return await self._start_round(run, worktree, workflow, phase, number + 1, kept, skips)
 
         detail = f"failed: {', '.join(failed)}" if failed else "passed"
 
         if skipped:
             detail += f"; skipped: {', '.join(sorted(skipped))}"
 
-        stalled = (
-            bool(failed)
-            and number > 1
-            and _failures(rows)
-            == _failures(self._checkpoint_runs.list_round(run.id, run.phase, number - 1))
-        )
+        counted = [row for row in rows if row.name not in skips]
+        before = [
+            row
+            for row in self._checkpoint_runs.list_round(run.id, run.phase, number - 1)
+            if row.name not in skips
+        ]
+        stalled = bool(failed) and number > 1 and _failures(counted) == _failures(before)
 
         if stalled:
             detail += f"; the same failures as round {number - 1}"
 
-        environment = sorted(row.name for row in rows if _outcome(row) == "blocked")
+        environment = sorted(row.name for row in counted if _outcome(row) == "blocked")
 
         if environment:
             detail += f"; blocked by the environment: {', '.join(environment)}"
@@ -234,9 +241,11 @@ class CheckRunner:
         phase: ChecksPhase,
         number: int,
         kept: Sequence[StepRun] = (),
+        skips: frozenset[str] = frozenset(),
     ) -> PhaseOutcome:
         """Starts the round. Each row in ``kept`` is a PASS that the round
-        copies and does not run again."""
+        copies and does not run again. The checkpoints in ``skips`` do not
+        start."""
 
         for row in kept:
             copy = self._checkpoint_runs.create(
@@ -252,12 +261,18 @@ class CheckRunner:
 
             self._checkpoint_runs.finish(copy.id, "PASS", f"kept from round {row.round}")
 
-        excluded = {row.name for row in kept}
+        excluded = {row.name for row in kept} | skips
         stage = next(
-            stage
-            for stage in self._planner.plan(phase.checkpoints)
-            if any(name not in excluded for name in stage.checkpoints)
+            (
+                stage
+                for stage in self._planner.plan(phase.checkpoints)
+                if any(name not in excluded for name in stage.checkpoints)
+            ),
+            None,
         )
+
+        if stage is None:
+            return PhaseOutcome("passed", "all checkpoints passed or skipped", number)
 
         return await self._start_stage(
             run, worktree, workflow, number, stage, excluded, new_round=True
@@ -496,16 +511,22 @@ class CheckRunner:
         run: AutomationRun,
         worktree: Worktree,
         workflow: ResolvedWorkflow,
+        phase: ChecksPhase,
+        number: int,
         rows: Sequence[StepRun],
+        failed: Sequence[str],
     ) -> bool:
         """Whether a failed round starts again by itself: a person asked for
-        it, or the inputs of a failed checkpoint changed."""
+        it, or the inputs of a failed checkpoint changed. In a phase with
+        ``fix``, a change of the inputs needs rounds left."""
 
         if _requested(run, rows):
             return True
 
-        failed = [row for row in rows if row.verdict == "FAIL"]
-        inputs = {row.name: self._planner.read(row.name).inputs for row in failed}
+        if phase.on_fail == "fix" and number >= phase.rounds:
+            return False
+
+        inputs = {name: self._planner.read(name).inputs for name in failed}
         values = await input_values(
             set().union(*inputs.values()),
             worktree.path,
@@ -516,7 +537,8 @@ class CheckRunner:
 
         return any(
             row.inputs != fingerprint({key: values[key] for key in inputs[row.name]})
-            for row in failed
+            for row in rows
+            if row.name in failed
         )
 
     async def _kept(

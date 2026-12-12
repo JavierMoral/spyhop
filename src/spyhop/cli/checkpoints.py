@@ -30,8 +30,9 @@ from spyhop.cli.steps import steps_exec
 from spyhop.config.paths import (
     claude_agents_dir,
 )
+from spyhop.config.settings import Settings
 from spyhop.domain.exceptions import SpyhopError
-from spyhop.domain.models import ChecksPhase
+from spyhop.domain.models import AutomationRun, ChecksPhase, ResolvedWorkflow
 from spyhop.infrastructure.persistence.database import connect
 from spyhop.infrastructure.persistence.repositories import (
     RunRepository,
@@ -152,17 +153,7 @@ def checkpoints_rerun(
     slot is free. With --failed, the round keeps each PASS whose inputs did
     not change."""
 
-    settings = _load(config)
-    runs = RunRepository(connect(_existing_database(config, dry_run, settings)))
-    active = runs.list(issue_key=issue_key.upper())
-
-    if not active:
-        typer.echo(f"{issue_key.upper()} has no active run.", err=True)
-
-        raise typer.Exit(1)
-
-    automation_run = active[0]
-    resolved = WorkflowResolver(settings).resolve_for_run(automation_run)
+    settings, runs, automation_run, resolved = _active_run(config, dry_run, issue_key)
 
     if (
         resolved is None
@@ -172,13 +163,84 @@ def checkpoints_rerun(
         typer.echo(f"{automation_run.issue_key} does not run checkpoints now.", err=True)
 
         raise typer.Exit(1)
-
     runs.request_checks(automation_run.id, failed)
     _wake()
 
     when = when_it_acts(runs, automation_run, settings.application.max_concurrent_agents)
 
     typer.echo(f"{automation_run.issue_key}: the checkpoints run again {when}.")
+
+
+@checkpoints_app.command("skip")
+def checkpoints_skip(
+    issue_key: Annotated[str, typer.Argument(help="Ticket of the run")],
+    name: Annotated[str, typer.Argument(help="The checkpoint to skip")],
+    config: ConfigOption = None,
+    dry_run: Annotated[
+        bool | None, typer.Option("--dry-run/--no-dry-run", help="Which database to use")
+    ] = None,
+) -> None:
+    """Skip a checkpoint for the rest of the run.
+
+    The checkpoint does not run in the next rounds of the run, and its FAIL
+    does not count. A run that waits with checkpoints_failed only for this
+    checkpoint goes on to the next phase on the next cycle."""
+
+    settings, runs, automation_run, resolved = _active_run(config, dry_run, issue_key)
+    names = {
+        checkpoint
+        for phase in (resolved.phases[automation_run.phase :] if resolved else ())
+        if isinstance(phase, ChecksPhase)
+        for checkpoint in phase.checkpoints
+    }
+
+    if name not in names:
+        typer.echo(
+            f"{automation_run.issue_key} runs no checkpoint {name} in this phase or later.",
+            err=True,
+        )
+
+        raise typer.Exit(1)
+
+    runs.skip_checkpoint(automation_run.id, name)
+    _wake()
+
+    when = when_it_acts(runs, automation_run, settings.application.max_concurrent_agents)
+
+    typer.echo(f"{automation_run.issue_key}: {name} is skipped for the rest of the run {when}.")
+
+
+def _skips(
+    config: Path | None, dry_run: bool | None, settings: Settings, issue_key: str | None
+) -> frozenset[str]:
+    """The checkpoints that a person skipped for the active run of the
+    ticket. Empty without a ticket or an active run."""
+
+    if issue_key is None:
+        return frozenset()
+
+    runs = RunRepository(connect(_existing_database(config, dry_run, settings)))
+    active = runs.list(issue_key=issue_key)
+
+    return runs.skipped_checkpoints(active[0].id) if active else frozenset()
+
+
+def _active_run(
+    config: Path | None, dry_run: bool | None, issue_key: str
+) -> tuple[Settings, RunRepository, AutomationRun, ResolvedWorkflow | None]:
+    """The settings, the runs, the active run of the ticket and its workflow.
+    Exits with 1 when the ticket has no active run."""
+
+    settings = _load(config)
+    runs = RunRepository(connect(_existing_database(config, dry_run, settings)))
+    active = runs.list(issue_key=issue_key.upper())
+
+    if not active:
+        typer.echo(f"{issue_key.upper()} has no active run.", err=True)
+
+        raise typer.Exit(1)
+
+    return settings, runs, active[0], WorkflowResolver(settings).resolve_for_run(active[0])
 
 
 @checkpoints_app.command("exec", hidden=True)
@@ -209,14 +271,20 @@ def checkpoints_check(
     """Print as JSON whether all the checkpoints pass on their current inputs.
 
     Reads CLAUDE-CHECKPOINTS.md at the root of the worktree. Exits with 1 when
-    a verdict is missing, is FAIL, or is for older inputs."""
+    a verdict is missing, is FAIL, or is for older inputs. A checkpoint that
+    a person skipped for the run does not count."""
 
     settings = _load(config)
 
     try:
         resolved, root, issue_key = _workflow(settings, workflow, config, dry_run)
         planner = CheckpointPlanner(claude_agents_dir())
-        inputs = {name: planner.read(name).inputs for name in dict.fromkeys(resolved.checkpoints)}
+        skips = _skips(config, dry_run, settings, issue_key)
+        inputs = {
+            name: planner.read(name).inputs
+            for name in dict.fromkeys(resolved.checkpoints)
+            if name not in skips
+        }
         values = _input_values(
             settings, resolved, root, issue_key, {"head"}.union(*inputs.values())
         )

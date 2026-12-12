@@ -332,6 +332,23 @@ class RunRepository:
             )
         ]
 
+    def skip_checkpoint(self, run_id: str, name: str) -> None:
+        """A person skips the checkpoint for the rest of the run: it does not
+        run in the next rounds, and its FAIL does not count."""
+
+        self._command(run_id, "skip", name)
+
+    def skipped_checkpoints(self, run_id: str) -> frozenset[str]:
+        """The checkpoints that a person skipped for the run. A skip is never
+        consumed."""
+
+        return frozenset(
+            row["payload"]
+            for row in self._connection.execute(
+                "SELECT payload FROM run_commands WHERE run_id = ? AND kind = 'skip'", (run_id,)
+            )
+        )
+
     def accept_failed_checks(self, run_id: str) -> None:
         """A person accepts the failed checkpoints of the phase: the run goes
         on to the next phase."""

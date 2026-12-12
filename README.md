@@ -376,10 +376,13 @@ the round keeps each PASS whose inputs did not change. When a round after a
 fix fails with the same failures as the round before it, the run waits for
 you and does not use its other rounds: the same checkpoints fail, with
 high or medium findings in the same files. After a change of the
-ticket, the failed checks run again. To run
+ticket, the failed checks run again; in a phase with fix, only while the
+phase has rounds left. To run
 them again yourself, use `spyhop checkpoints rerun KEY`. To continue after a
 failed check that waits for you, use `spyhop checkpoints accept KEY`: the run
-goes on to the next phase.
+goes on to the next phase. To stop a checkpoint for the rest of the run, use
+`spyhop checkpoints skip KEY NAME`: it does not run in the next rounds, and
+its FAIL does not count.
 
 The `existing-fix` checkpoint, before the plan, finds a commit or a pull
 request that already fixes the ticket. It searches the commits of the base
@@ -564,6 +567,7 @@ knowledge:
 | `spyhop retry KEY` | Start a finished run again, on the same worktree. |
 | `spyhop cleanup KEY` | Remove the worktree of the ticket now. |
 | `spyhop checkpoints rerun KEY [--failed]` | Run the checkpoints again. With `--failed`, run only the failed and stale checkpoints. |
+| `spyhop checkpoints skip KEY NAME` | Skip a checkpoint for the rest of the run: it does not run in the next rounds, and its FAIL does not count. |
 | `spyhop run` | Run in the foreground. `--once` polls one time. `-v` shows debug logs. |
 | `spyhop stats [AGENT]` | Show the runs and the agents of the last days. With an agent, show how its tokens and its time change, period by period. `--profile` shows where the agent can improve. `--by day\|week\|month`, `--source pipeline\|eval\|all`, `--csv` for other tools. |
 | `spyhop doctor` | Check the configuration and everything that Spyhop needs to run. |

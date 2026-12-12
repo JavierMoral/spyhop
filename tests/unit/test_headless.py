@@ -17,7 +17,16 @@ from spyhop.domain.enums import RunStatus, WaitingReason
 from spyhop.domain.models import AutomationRun, ChecksPhase, CommandPhase, StepRun, Worktree
 from tests.fakes import PLAN_APPROVED, PLAN_REVIEW, SPYHOP, Harness, git
 from tests.unit.test_checkpoint_planner import checkpoint
-from tests.unit.test_pipeline import TEST, answer, harness_with, ran, running, started, written
+from tests.unit.test_pipeline import (
+    HIGH,
+    TEST,
+    answer,
+    harness_with,
+    ran,
+    running,
+    started,
+    written,
+)
 
 REVIEW = {"code_review": "/code-review-loop --rounds 1"}
 
@@ -701,6 +710,35 @@ async def test_a_round_with_other_failures_after_a_fix_gets_another_fix(tmp_path
 
     assert [row.turn for row in turns(harness)] == ["launch", "fix", "fix"]
     assert harness.run(run.id).status is RunStatus.RUNNING
+
+
+async def test_a_skipped_blocked_checkpoint_does_not_stop_the_fix(tmp_path: Path) -> None:
+    harness, run, worktree = await implementing(
+        tmp_path, "implement", {"checks": ["regressions", "security"], "on_fail": "fix"}
+    )
+
+    checkpoint(harness.agents_dir, "security", mode="read", inputs=["base", "code"])
+
+    [first] = turns(harness)
+
+    commit(worktree)
+    done(first, worktree)
+    await harness.supervisor.supervise()
+    answer(harness, run, "security", "FAIL", [{**HIGH[0], "proof": 4}], outcome="blocked")
+    await harness.supervisor.supervise()
+    answer(harness, run, "regressions", "FAIL")
+    await harness.supervisor.supervise()
+
+    assert harness.run(run.id).waiting_reason is WaitingReason.CHECKPOINTS_FAILED
+    assert len(turns(harness)) == 1
+
+    harness.runs.skip_checkpoint(run.id, "security")
+    await harness.supervisor.supervise()
+
+    [_, fix] = turns(harness)
+
+    assert fix.turn == "fix"
+    assert "han fallado: regressions" in prompt_file(fix).read_text()
 
 
 async def test_a_fix_round_keeps_a_pass_whose_inputs_did_not_change(tmp_path: Path) -> None:

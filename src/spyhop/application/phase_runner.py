@@ -349,7 +349,9 @@ class PhaseRunner:
             return
 
         try:
-            outcome = await self._check_runner.advance(run, worktree, workflow)
+            outcome = await self._check_runner.advance(
+                run, worktree, workflow, skips=self._runs.skipped_checkpoints(run.id)
+            )
         except (OrcaUnavailableError, OrcaUncertainError):
             raise
         except (JiraUnavailableError, JiraRateLimitedError) as error:

@@ -48,6 +48,8 @@ class ChecksPhase:
 
     ``rounds`` is the most rounds of the phase with ``fix``. Each round
     counts, also a round that a person or a change of the inputs starts.
+    A change of the inputs does not start a round after the last one
+    of a phase with ``fix``.
     The agent fixes after each failed round except the last one, so
     ``rounds: 3`` gives at most two fixes."""
 
